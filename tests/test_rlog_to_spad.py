@@ -4,7 +4,7 @@ import math
 import unittest
 from types import SimpleNamespace as Obj
 
-from support import MS, ROOT, Messages, bearing, load
+from support import MS, ROOT, Messages, bearing, load, unpack
 
 spec = importlib.util.spec_from_file_location("rlog_to_spad", ROOT / "tools" / "rlog_to_spad.py")
 tool = importlib.util.module_from_spec(spec)
@@ -65,6 +65,17 @@ class Converter(unittest.TestCase):
     self.assertEqual([message.brakeLights for message in out], [False, True, False, True, False, True])
     self.assertEqual({message.gps for message in out}, {"kept"})
     self.assertEqual([name for name, _ in tool.with_lamp(events, 916, 11)], [name for name, _ in events])
+
+  def test_invented_drive(self):
+    spec = importlib.util.spec_from_file_location("invented_drive", ROOT / "tools" / "invented_drive.py")
+    invented = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(invented)
+    packets = [unpack(data) for _, data in invented.drive()]
+    self.assertEqual(len(packets), 1200)
+    self.assertTrue(all(abs(p.lat - 10_000_000) < 200_000 and abs(p.lon - 10_000_000) < 200_000 for p in packets), "at sea")
+    self.assertTrue(all(abs(b.lat - a.lat) < 100 and abs(b.lon - a.lon) < 100 for a, b in zip(packets, packets[1:])), "no jumps")
+    self.assertEqual(sum((b.map_way & 128) > (a.map_way & 128) for a, b in zip(packets, packets[1:])), 1)
+    self.assertEqual(invented.drive(), invented.drive())
 
   def test_file(self):
     packets = convert(drive(2))

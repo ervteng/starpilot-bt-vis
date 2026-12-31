@@ -40,6 +40,8 @@ python3 catalog.py                                          # after any change t
 
 The car's own brake lights come only from `starpilotCarState.brakeLights`. Older StarPilot builds, and makes whose lamps StarPilot can't read, leave them off.
 
+`tools/invented_drive.py` writes a one-minute drive on an invented road, for tests and pictures that show nothing real. The app's simulator tools play either file to the app as Bluetooth packets.
+
 Keep real drive logs, anything converted from them and Mapbox tokens out of this repository. They contain locations, device IDs or keys.
 
 Credits: [THIRD_PARTY.md](THIRD_PARTY.md).
