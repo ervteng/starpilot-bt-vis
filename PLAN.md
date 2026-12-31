@@ -2,7 +2,7 @@
 
 Agent-ready implementation specification for streaming compact openpilot/StarPilot ADAS telemetry (planned path, lane lines, lead and nearby radar cars) over BLE from a comma device via a **ZeroG plugin**, and rendering 3D driving overlays on top of Mapbox in a fork of **StarPilot BT** (`starpilot-galaxy-ios`).
 
-This is revision 9. It fixes what the first look at the real Mapbox map showed: the path swung wide out of a turn, and the car dropped under a raised highway. It uses Mapbox's own lane detail, a full-width road with lane lines, where the app's Mapbox version allows it, and lines the car up with those lanes. Until then, and where Mapbox has none, it paints the current road at its real width. The car's position is steadied with a short memory of past packets. The car's position is in the live stream, the stream is encrypted for paired phones, the car is placed in its lane using Mapbox's lane count first and the comma's second, and nothing on screen may depend on what the phone could not know at that moment. Section 9 lists what changed from the first plan and why.
+This is revision 10. It adds the two car models and lights up the driver's own car when it brakes. Revision 9 fixed what the first look at the real Mapbox map showed: the path swung wide out of a turn, and the car dropped under a raised highway. The driver has since checked the highway fix on the real map. It uses Mapbox's own lane detail, a full-width road with lane lines, where the app's Mapbox version allows it, and lines the car up with those lanes. Until then, and where Mapbox has none, it paints the current road at its real width. The car's position is steadied with a short memory of past packets. The car's position is in the live stream, the stream is encrypted for paired phones, the car is placed in its lane using Mapbox's lane count first and the comma's second, and nothing on screen may depend on what the phone could not know at that moment. Section 9 lists what changed from the first plan and why.
 
 ### How sure each claim is
 
@@ -76,7 +76,7 @@ A notification must fit in one ATT packet, so the negotiated MTU must be at leas
 | `79+10N .. 84+10N` | `ev_right[6]` | `6 * u8` | The same for lanes to the right |
 | `85+10N` | `lane_steps` | `u8` | Lanes crossed to the right since the worker started, minus those crossed to the left, plus 64 for each turn onto another road, modulo 256 |
 | `86+10N` | `map_lanes` | `u8` | Lanes on the road in the comma's map, both directions together on a two-way road. `0` = unknown |
-| `87+10N` | `map_way` | `u8` | Bits 0 to 3: lanes in our direction if the map says, else 0. Bit 4: one-way. Bit 5: left-hand traffic. Bit 6: the driver is steering by hand (`carState.steeringPressed`) |
+| `87+10N` | `map_way` | `u8` | Bits 0 to 3: lanes in our direction if the map says, else 0. Bit 4: one-way. Bit 5: left-hand traffic. Bit 6: the driver is steering by hand (`carState.steeringPressed`). Bit 7 (value 128): the car's own brake lights are on (section 2.2) |
 | `88+10N .. 89+10N` | `yaw_cdegs` | `i16` | How fast the car turns to the right, in 0.01 degrees a second. `-32768` = unknown |
 
 Struct strings: header `<4sBBHIhiiH8hBB6h6hB` (67 bytes), track `<BBhhhBB` (10 bytes), trailer `<HhBb6B6BBBBh` (23 bytes). Clamp every scaled value to its type's range before packing.
@@ -138,10 +138,14 @@ These live in the shared encoder so the worker and the `rlog` converter behave t
   2. `leadTwo`, if `present` **and** it is a different car. It is the same car when both have the same radar track ID (not -1), or when they are within 2.5 m in distance and 1.2 m sideways. It was the same car in 99% of frames. `[drive]`
   3. `radarTracks.points` with `0 <= dRel < 60` m and `|yRel| < 9` m, nearest first, skipping any that match a car already added by the same test.
 - **`max_tracks` defaults to 6.** After removing duplicates, 83% of frames held five or more cars, and 32% six. With four slots, the car that was about to cut in was left out of 22 of the 41 frames it appeared in just before and during the cut-in. With six it was never left out. `[drive]`
-- **`way_off_cm`.** `mapdOut.distanceFromWayCenter` is an unsigned distance. `[source]` Set bit 6 only when `mapdOut` is valid and fresh, `tileLoaded` is true, `waySelectionType` is `current` and the distance is at most `estimatedRoadWidth / 2 + 3` m. On a two-way road, send it positive (right) for right-hand traffic and negative when `driverMonitoringState.isRHD` is true. On a one-way road, which includes most divided highways, the car can be on either side, so send the plain distance; `map_way` bit 4 tells the app to work out the side (section 5.2).
+- **`way_off_cm`.** `mapdOut.distanceFromWayCenter` is an unsigned distance. `[source]` Set bit 6 only when `mapdOut` is valid and fresh, `tileLoaded` is true, `waySelectionType` is `current` and the distance is at most `estimatedRoadWidth / 2 + 3` m. On a two-way road, send it positive (right) for right-hand traffic and negative for left-hand traffic. Read that from StarPilot's saved setting (`IsRhdDetected`), because ZeroG's check refused `driverMonitoringState`. On a one-way road, which includes most divided highways, the car can be on either side, so send the plain distance; `map_way` bit 4 tells the app to work out the side (section 5.2).
 - **Lane fields.** From `lane_evidence.py` (section 2.6) and `mapdOut.lanes`, `directionalLanes` and `oneWay`. They do not depend on `include_position`, because they help the phone's position too.
 - **Position.** Let StarPilot choose the fix: call `select_source(sm, now_ns)` from `openpilot.starpilot.gps.source`. It checks age and accuracy and follows the owner's GPS source setting. Set bit 7 only when it returns `"comma"` or `"car"`. When it returns `"phone"` or nothing, clear bit 7, because the app already has the phone's own fix. On the real drive it chose the comma's fix in all but the first 2 of 1,200 frames. `[source]` `[drive]`
 - **Turn rate.** `deviceMotion.angularVelocityDevice.z`, positive to the right, when `valid` and under 300 ms old, else `-32768`. `[drive]` It is the calibrated gyroscope. On the real drive it was steady to 0.01 degrees a second when stopped, with 0.03 of bias, while GPS heading jumped by 0.4 degrees between packets. `carState.yawRate` was always 0 on that car, and there is no `livePose` on `testing`.
+- **Brake lights.** Set `map_way` bit 7 when `starpilotCarState.brakeLights` is true and that message is `valid` and under 200 ms old. Else clear it. Use nothing in its place: StarPilot's reader says never to stand in the pedal, brake pressure or cruise requests for it. `[source]`
+  - StarPilot's `opendbc/car/brake_lights.py` fills the field from the car's own report, for the makes it knows. On Hyundai and Kia cars with classic CAN that is `TCS13.BrakeLight` (address 916, bit 11), and a report over 150 ms old counts as unknown. The field stays false on makes it does not know and on StarPilot builds from before that file, so the lights never come on there. `[source]`
+  - It covers openpilot's own braking. On the real drive the pedal was never pressed, and the light was on 99% of the time at a standstill, always while openpilot asked for over 1 m/s² of braking, and never while speeding up. It came on four times, at gentle braking of about 0.5 to 1.3 m/s². The recorded build was too old to fill the field, so this was read from the CAN messages with StarPilot's own reader. `[drive]` The field itself has not been seen working on a comma. `[untested]`
+  - Bits 40 and 41 of the same message follow slowing too, but they are the top bits of an acceleration value (`ACCEL_REF_ACC`), not a lamp. `[source]`
 - **Move the fix to the camera frame.** Shift it along its bearing by `v_ego * (timestamp - (fix time - 90 ms))` before packing, so one timestamp covers the whole packet. The 90 ms is how old the comma's position was when published, found by lining it up with wheel speed. `[drive]` Skip the shift below 0.3 m/s.
 - **Stale inputs.** If `modelV2` has not updated since the last packet, send nothing. If `radarState` is older than 300 ms, omit leads. If `radarTracks` is older than 300 ms, omit radar cars. If `carControl` or `selfdriveState` is older than 300 ms, clear their flags. If `carState` is older than 300 ms, send nothing. `[untested]`
 
@@ -265,7 +269,7 @@ Working out the lane needs two things that live in different places. The evidenc
 
 This keeps one place that decides, lets the count change source without learning the road again, and costs nothing when a packet is lost, because each packet carries the whole score. A phone that reconnected had the lane again in 0.5 s, 1.2 s at worst. `[drive]`
 
-**Inputs:** the model's four lane lines and two road edges at `x = 8` m, all `radarTracks` points, speed, turn rate, and `driverMonitoringState.isRHD`. No `numpy`. For left-hand traffic, mirror the inputs, so "left" always means towards oncoming traffic.
+**Inputs:** the model's four lane lines and two road edges at `x = 8` m, all `radarTracks` points, speed, turn rate, and whether traffic keeps left (section 2.2). No `numpy`. For left-hand traffic, mirror the inputs, so "left" always means towards oncoming traffic.
 
 | Seen | Adds to | Per second |
 | :--- | :--- | :--- |
@@ -311,13 +315,13 @@ Implement as a **ZeroG Extension + Managed Worker** (`Extensions: 1`, `Workers: 
 
 ### 3.1 Directory Structure
 
-This repository is the package repo. Copy `zerog.py`, `catalog.py`, `studio.py` and `studio.html` from the ZeroG repository into its root and keep them together.
+This repository is the package repo. ZeroG's tools (`zerog.py`, `catalog.py`, `studio.py`, `studio.html`) go into its root for local use, but do not commit them: the ZeroG repository has no licence file. `tools/get_zerog.sh` downloads them.
 
 ```text
 .
 ├── PLAN.md
 ├── README.md
-├── zerog.py, catalog.py, studio.py, studio.html   # copied from firestar5683/ZeroG
+├── zerog.py, catalog.py, studio.py, studio.html   # downloaded by tools/get_zerog.sh, not committed
 ├── zerog.json                                     # generated by catalog.py
 ├── modules/
 │   └── adas-ble-stream/
@@ -387,8 +391,8 @@ ZeroG's supervisor stops a worker that takes **2 s or more in one `step(context)
 
 ```python
 SERVICES = ["modelV2", "radarState", "radarTracks", "carState", "carControl", "selfdriveState",
-            "mapdOut", "driverMonitoringState", "deviceMotion",
-            "gpsLocationExternal", "gpsLocation", "starpilotCarState", "starpilotNavigation"]   # the last four are GPS_SERVICES
+            "mapdOut", "deviceMotion",
+            "gpsLocationExternal", "gpsLocation", "starpilotCarState", "starpilotNavigation"]   # the last four are GPS_SERVICES. starpilotCarState also has the brake lights
 sm = messaging.SubMaster(SERVICES, ignore_avg_freq=SERVICES)   # a list, not True
 ```
 
@@ -623,7 +627,7 @@ On the five-lane part the lane says 3.5 m and GPS 4.5 m, so the gap there is 1 m
   - Use a surface only inside its own tile. A surface with an ID but no heights yet is unknown, not at ground level.
   - Follow the last 400 m driven, every 3 m, and keep each height that could be true with a cost: 5 per metre climbed or dropped beyond a 12% grade, 0.3 per metre driven with no road at that height. Choose the cheapest. Missing road costs nothing, and the height holds. Work it out again when tiles arrive late or playback jumps.
   - Take lane lines and surfaces only within 2.5 m of that height, so a road above or below does not add lanes.
-  - `tools/heights.mjs` in the emulator passes 13 cases with made-up roads: tile borders, a ramp onto a highway over a street, missing road, late tiles, bridges overhead, drifting off the edge and jumps. `[sim]` The fix has not been seen on the real map yet. `[untested]`
+  - `tools/heights.mjs` in the emulator passes 13 cases with made-up roads: tile borders, a ramp onto a highway over a street, missing road, late tiles, bridges overhead, drifting off the edge and jumps. `[sim]` The driver checked the fix on the real Mapbox map in a browser, and it works. `[drive]` On iOS it is `[untested]`.
 - **Lane lines:** fade openpilot's own white lines out where Mapbox already draws the lane, so there is one set. Keep the distance between the two sets in the HUD.
 - **On iOS** this is open. `querySourceFeatures` may not reach the sources inside the Standard style. If it does not, try adding the same tile source to the map with a hidden layer and query that. If neither works, show the lane detail and place the car from the count. For heights, the SDK can lift shapes itself: layers have an elevation reference (`hd-road-markup`) that follows the road named by a feature's `3d_elevation_id`. That still needs the right ID, so it depends on the same reading. Without it, keep the overlay on the ground and use the painted road wherever lane detail shows a raised road, or the car ends up underneath. Check in Milestone 2, and ask Mapbox whether reading these layers is allowed and stable. `[untested]`
 
@@ -654,7 +658,7 @@ How to paint it (`ADASRoadSurface.swift`):
 - **Ground shapes are polygons in metres.** Draw the path ribbon and lane lines as `FillLayer` polygons built from the smoothed points, not as `LineLayer`. Line widths are screen points by default, and the metre unit is still experimental in 11.16.0. `[source]`
 - **Sources:** `adas-path-source`, `adas-lanes-source`, `adas-leads-source`. Update them with `mapboxMap.updateGeoJSONSource(withId:geoJSON:)` through `MapReader`. Do not rebuild the SwiftUI map content every frame.
 - **Slots:** path and lanes in `.middle`, which is above roads and below 3D buildings. Cars above that, with distance labels in `.top`.
-- **Cars:** `ModelLayer` with a bundled `.glb` you have the rights to. `ModelLayer` needs `@_spi(Experimental) import MapboxMaps` in 11.16.0. `[source]` Fall back to a `SymbolLayer` if it does not hold frame rate.
+- **Cars:** `ModelLayer` with two bundled models, `fastback.glb` for the driver's own car and `sedan.glb` for every other car, plus `fastback_brake.glb`, the same fastback with its brake lights on. They are original designs made in code (metres, y up, nose toward -z), with no brand, badge or logo. `ModelLayer` needs `@_spi(Experimental) import MapboxMaps` in 11.16.0. `[source]` Fall back to a `SymbolLayer` if it does not hold frame rate.
 - **Check first in Milestone 2** that GeoJSON updates keep up with the camera. The emulator drew the overlay in the same pass as the map; GeoJSON sources update asynchronously and may trail by a frame or more. If they visibly slide, use a Metal `CustomLayer`. `[untested]`
 - **Frame rate** is the CarPlay screen's own maximum, capped at 60. Some screens run at 30.
 
@@ -677,7 +681,15 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 | Braking needed, amber / red | 0.8 / 2.0 m/s² | | `[drive]` `[sim]` |
 | Stale: warnings off / fade starts / gone | 500 / 750 / 1250 ms | | `[sim]` |
 
-**Camera and marker.** At the app's own zoom on a small (800 x 480) CarPlay screen, 75 m of path takes up about 10% of the screen height on the highway, and the location arrow and distance label cover most of it. `[sim]` In ADAS mode, move the camera in and replace the arrow with a small car model at the display pose. Apply the closeness as its own value: the user's zoom setting stops at +2.
+**Camera and marker.** At the app's own zoom on a small (800 x 480) CarPlay screen, 75 m of path takes up about 10% of the screen height on the highway, and the location arrow and distance label cover most of it. `[sim]` In ADAS mode, move the camera in and replace the arrow with the car model at the display pose. Apply the closeness as its own value: the user's zoom setting stops at +2.
+
+**Car models.**
+
+- The driver's own car is the fastback in white. Leads and radar cars are the sedan, in the lead, nearby and warning colours below. Do not try to show a car's type: nothing in the comma's data gives one.
+- **Brake lights, own car only.** While `map_way` bit 7 is set and the data is fresh, swap to the braking look: the whole rear bar, the lenses and the light in the rear window, with a faint red glow on the road behind. Switch at once, with no fade. Other cars keep plain lights, because nothing says when they brake.
+- Keep the light bar readable when the car is small. From far away it is thinner than a pixel and turns pale pink, so count red as 2.4 times its share of a pixel. `[sim]` At night, add a little light of its own to the white paint, or it turns gray-blue.
+- A half-faded car must not show its far side and wheels through its body: write its depth first, then its colour. `[sim]`
+- Six cars do not need the full models. In the browser the sedan is cut to about 2,100 triangles and the fastback to 10,900. In a software renderer, texture filtering (anisotropy) cost more than triangles, and 2 looked as good as 8. `[sim]` Measure on the phone. `[untested]`
 
 **Packet age.** The two clocks are unrelated, so estimate age on the phone. Keep the smallest `arrival - timestamp_ms` seen over the last 30 s, and use `age = (now - timestamp_ms) - smallest + base`. `base` is the best-case delay from camera to phone. Start at 80 ms: 55 ms from camera to `modelV2` `[drive]` plus a guess for the rest `[untested]`. Move path, lane lines and cars into the car's frame at the time being drawn: with `dx = v_ego * age` (age capped at 500 ms) and `a = turn_rate * age`, a point `x` ahead and `y` to the left becomes `x - dx`, `y + a * (x - dx) + a * dx / 2`. Cars also move by `v_rel * age`. Use the same `a` that the display pose turned by. Do not work the rotation out from the path's slope: its points are 5 m apart, too coarse in a tight turn, and that error bent the drawn path about 8 m too far left at 40 m in the real turn. With this rule it is 1.3 m there, and 1.6 m just after the turn, down from 2.5 m. `[drive]` When smoothing from frame to frame, turn the old points by the change of bearing first. The path, lanes and position are measured from the comma, but `d_rel` starts at the front bumper, so add 1.52 m (`RADAR_TO_CAMERA` in `radard.py`) before drawing a car. `[source]`
 
@@ -719,7 +731,7 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 
 1. **Milestone 1: Encoder, envelope & `rlog` converter.** Implement `pack_spad.py`, `seal_spad.py` and `tools/rlog_to_spad.py`.
    - The golden `SPAD` packet in section 2.1 and the golden envelope in section 2.4 match byte for byte, and `len == 90 + 10 * N` for `N` = 0 to 6, never above 220.
-   - Unit tests cover: the `modelV2` sign flip, duplicate `leadTwo`, track ID `-1`, a track ID that is a multiple of 255, nearest-first order with more than six cars, a stopped car (`path_len_cm` near 0), one-way roads and left-hand traffic for `way_off_cm`, position moved to the camera frame, bit 7 clear when `select_source` picks the phone or nothing, and stale inputs.
+   - Unit tests cover: the `modelV2` sign flip, duplicate `leadTwo`, track ID `-1`, a track ID that is a multiple of 255, nearest-first order with more than six cars, a stopped car (`path_len_cm` near 0), one-way roads and left-hand traffic for `way_off_cm`, position moved to the camera frame, bit 7 clear when `select_source` picks the phone or nothing, `map_way` bit 7 with the brake light on, off, stale and invalid and with only the pedal pressed, and stale inputs.
    - Lane evidence tests cover: left-hand traffic giving the mirrored answer, a lane change each way, a turn-lane car on the right, a queue at a light on the right, a street corner clearing both lists and adding 64 once, a highway bend not doing so, and no radar (all scores near 0).
    - **Nothing looks ahead:** for each segment, converting the log cut short at several times gives exactly the same bytes up to the cut.
    - Envelope tests cover: any changed byte is rejected; another phone's key opens nothing; two phones open the same data packet; a restart gives a new `S` and `K`; no counter is used twice; adding or forgetting a phone starts a new session, but a last-used rewrite does not; a shared legacy key works; and with a missing, empty, unreadable or invalid pairing file **not one byte is sent**.
@@ -734,6 +746,7 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
    - Once the Maps SDK allows lane detail: record on ten roads whether it is there and whether its lines can be read. Where they can, the car stays between the drawn lines, within 0.5 m of where openpilot sees them, on a two-way street, a widening road, a ramp and a bridge. Only one set of lane lines shows. Where they cannot, or there is no detail, the painted road takes over without a jump.
    - Heights pass the 13 cases above in Swift. On a real ramp, highway and underpass, the car stays on its own road for the whole drive, also after a jump in playback and on a slow connection.
    - In a tight turn, the drawn path ends within 2 m of openpilot's plan at 40 m, and cars turn with it. "You steer" shows while the driver steers.
+   - The own car's light bar lights within one packet of the car's lamp, also when openpilot brakes, and goes dark when data is stale. No other car ever shows brake lights. Check it once against the real lamp, parked.
    - `laneCut` tests cover: a shoulder, a turn lane beside a solid line, double yellow lines, a median, a one-way road, left-hand traffic, a road with only white lines, parking beside the outer lane, a bike lane, a junction with no lines, and two roads crossing at different heights.
    - Overlay, marker and camera move together at the screen's full frame rate, from the comma's position and from a 1 Hz phone fix. Switching between them does not jump unless they are over 30 m apart.
    - On a curve, the path stays on the drawn road. Cars sit at their real distance from the front bumper, not from the comma. With a route, the car sits in the lane the packet names, not on the centre line, on a two-way and a one-way road, and moves across in a lane change without jumping.
@@ -784,6 +797,15 @@ Each has a default, so work can start without an answer.
 Settled: position is in the live stream, only paired phones can read it, lane counts come from Mapbox first and the comma second, Mapbox's own products may be used within their free amounts, and the overlay uses nothing it could not have live.
 
 ## 9. What Changed From the First Plan
+
+**Car models and brake lights (revision 10)**
+
+| Change | Why |
+| :--- | :--- |
+| A white fastback for the driver's car, a sedan for the rest | The driver's choice |
+| `map_way` bit 7: brake lights on. Same packet size and golden packet | The car reports its own lamp, also when openpilot brakes |
+| The road height fix is marked as seen on the real map | The driver checked it |
+| Left-hand traffic comes from a saved setting, and ZeroG's tools are not committed | Found while building the plugin |
 
 **From the first look at the real Mapbox map (revision 9)**
 
