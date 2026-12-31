@@ -2,7 +2,7 @@
 
 Agent-ready implementation specification for streaming compact openpilot/StarPilot ADAS telemetry (planned path, lane lines, lead and nearby radar cars) over BLE from a comma device via a **ZeroG plugin**, and rendering 3D driving overlays on top of Mapbox in a fork of **StarPilot BT** (`starpilot-galaxy-ios`).
 
-This is revision 8. It uses Mapbox's own lane detail, a full-width road with lane lines, where the app's Mapbox version allows it, and lines the car up with those lanes. Until then, and where Mapbox has none, it paints the current road at its real width. The car's position is steadied with a short memory of past packets. The car's position is in the live stream, the stream is encrypted for paired phones, the car is placed in its lane using Mapbox's lane count first and the comma's second, and nothing on screen may depend on what the phone could not know at that moment. Section 9 lists what changed from the first plan and why.
+This is revision 9. It fixes what the first look at the real Mapbox map showed: the path swung wide out of a turn, and the car dropped under a raised highway. It uses Mapbox's own lane detail, a full-width road with lane lines, where the app's Mapbox version allows it, and lines the car up with those lanes. Until then, and where Mapbox has none, it paints the current road at its real width. The car's position is steadied with a short memory of past packets. The car's position is in the live stream, the stream is encrypted for paired phones, the car is placed in its lane using Mapbox's lane count first and the comma's second, and nothing on screen may depend on what the phone could not know at that moment. Section 9 lists what changed from the first plan and why.
 
 ### How sure each claim is
 
@@ -26,7 +26,7 @@ Checked in late December 2026 at the commits shown. Re-check line-level facts if
 | :--- | :--- | :--- | :--- |
 | ZeroG plugin | This repository, laid out as a ZeroG package repo. Tooling comes from `https://github.com/firestar5683/ZeroG` | `main` at `e744298` | Managed Workers (`Workers: 1`, catalog format 14) support `intervalMs` 10 to 60000, `mode` `"driving"` or `"parked"`, and a `when` toggle. Read `ZEROG_AGENT.md` and `HOWTO.md` there first. |
 | StarPilot runtime | `https://github.com/StarPilotHQ/StarPilot` | `testing` at `ebda0f0` | `openpilot/starpilot/software/zerog_extensions.py` and `zerog_services.py` define the worker runtime. `openpilot/starpilot/galaxy_bluetooth/bridge/galaxy-ble-fork.service` runs as `User=comma` with `NoNewPrivileges=true` and uses the vendored `dbus_next` 0.2.3. |
-| iOS / CarPlay app | `https://github.com/natehuby76/starpilot-galaxy-ios` | `ios-companion-dev` at `b800b1c` | `MapboxMaps` 11.16.0, `MapboxNavigationUIKit` 3.16.0, iOS 17 target, CarPlay entitlements `carplay-driving-task` and `carplay-maps`. |
+| iOS / CarPlay app | `https://github.com/ervteng/starpilot-galaxy-ios`, where the work in Part 3 happens. Forked from `https://github.com/natehuby76/starpilot-galaxy-ios` | `ios-companion-testing` at `b800b1c`. Branch off it. It is the same commit as `ios-companion-dev` in the fork, which this plan was checked against | `MapboxMaps` 11.16.0, `MapboxNavigationUIKit` 3.16.0, iOS 17 target, CarPlay entitlements `carplay-driving-task` and `carplay-maps`. |
 
 ### Critical Architecture Rules
 
@@ -76,7 +76,7 @@ A notification must fit in one ATT packet, so the negotiated MTU must be at leas
 | `79+10N .. 84+10N` | `ev_right[6]` | `6 * u8` | The same for lanes to the right |
 | `85+10N` | `lane_steps` | `u8` | Lanes crossed to the right since the worker started, minus those crossed to the left, plus 64 for each turn onto another road, modulo 256 |
 | `86+10N` | `map_lanes` | `u8` | Lanes on the road in the comma's map, both directions together on a two-way road. `0` = unknown |
-| `87+10N` | `map_way` | `u8` | Bits 0 to 3: lanes in our direction if the map says, else 0. Bit 4: one-way. Bit 5: left-hand traffic |
+| `87+10N` | `map_way` | `u8` | Bits 0 to 3: lanes in our direction if the map says, else 0. Bit 4: one-way. Bit 5: left-hand traffic. Bit 6: the driver is steering by hand (`carState.steeringPressed`) |
 | `88+10N .. 89+10N` | `yaw_cdegs` | `i16` | How fast the car turns to the right, in 0.01 degrees a second. `-32768` = unknown |
 
 Struct strings: header `<4sBBHIhiiH8hBB6h6hB` (67 bytes), track `<BBhhhBB` (10 bytes), trailer `<HhBb6B6BBBBh` (23 bytes). Clamp every scaled value to its type's range before packing.
@@ -301,7 +301,7 @@ Started at 70 different moments of the real drive, it was usually right or silen
 **Limits**
 
 - Only one lane has been confirmed, and the weights and thresholds were chosen on this one drive. Treat them as starting values. `[untested]`
-- For about 2 s after a corner, before the lane is known, the car can still sit near the edge of the new road: 3.3 m left of the ramp's centre at worst on the real turn, on a road 3.7 m wide each side. The far end of the path can cross the edge too. GPS and the map line disagreed by about 2 m there. `[drive]`
+- For about 3 s after a corner the lane is not known. In the real turn the car was drawn 3.3 m left of the comma's ramp line at worst, 1.5 m further than the middle of its lane. About 0.4 m of that was a leftover shift from the old street. The rest is a gap between GPS and that line: GPS ran 4 m left of it for the first 60 m of the ramp, then came back to it. Mapbox's picture of the ramp turns more like the GPS track than like the comma's line, so the line is the likelier one to be off, but this is not proven. `[drive]` `[viewer]` On the real Mapbox map in a browser the car stayed on the ramp there. `[drive]`
 - It needs cars with `radarTracks`. Without radar it never found the lane on the street, and an empty road gives it little to go on.
 - The model's road edges alone do not work. On the real drive the left "edge" sat on the oncoming lanes. `[drive]`
 
@@ -431,7 +431,7 @@ python3 zerog.py studio --device <host>
 
 ## 4. Part 2: Offline `rlog` Simulation & Visualization Tuning
 
-`DevReplay` exists only on the older `backup-dev-3d-view-20261222` branch of `starpilot-galaxy-ios`, not on `ios-companion-dev`. `[source]` Build a clock-locked replay pipeline so the display pose and `ADASTelemetry` stay synchronized during simulator tuning.
+`DevReplay` exists only on the older `backup-dev-3d-view-20261222` branch of the upstream `starpilot-galaxy-ios`, not on `ios-companion-testing`. `[source]` Build a clock-locked replay pipeline so the display pose and `ADASTelemetry` stay synchronized during simulator tuning.
 
 ### 4.1 Offline Converter (`tools/rlog_to_spad.py`)
 
@@ -459,7 +459,7 @@ Expose controls on the iPhone UI while the Xcode CarPlay Simulator renders the m
 - **Check mode:** step through a list of moments, hold each for 8 s, and end with a table of what was found. The browser demo has one.
 - **BLE impairment simulator:** 40 to 120 ms latency jitter, 10% random packet loss, and a 600 ms dropout button.
 
-## 5. Part 3: `starpilot-galaxy-ios` Fork (`ios-companion-dev`)
+## 5. Part 3: `ervteng/starpilot-galaxy-ios` Fork (branch off `ios-companion-testing`)
 
 **Before starting:** `carplay-maps` and `carplay-driving-task` are entitlements Apple grants to a developer account, and the project is signed to the upstream author's team. A fork signed with another account runs in the CarPlay Simulator but not in a car until Apple grants that account the entitlements, or the work ships in the upstream author's build. The app's `CARPLAY-PILOT.md` says the same of the driving-task entitlement. Settle this before Milestone 4.
 
@@ -488,7 +488,7 @@ Expose controls on the iPhone UI while the Xcode CarPlay Simulator renders the m
 1. **Choose the source.** Use the comma's position while the last packet is at most 1.5 s old and has flag bit 7. Otherwise use the phone's fix from `carPlayLocation()`. Also use the phone if both are fresh, the phone claims 15 m or better, and they stay more than 30 m apart for 2 s. These are the limits the app already uses. When the source changes, blend over about 1 s; jump if they are more than 30 m apart. `[untested]`
 2. **Steady it, predict it and snap.** `PoseFilter` keeps only the car's position and bearing at the last packet, so an old bad fix fades out by itself. `[drive]` `[sim]`
    - **Carry forward** from packet to packet with speed and turn rate. This does the short-term work, so GPS jitter does not reach the screen.
-   - **Let GPS correct it slowly:** bearing with a time constant of 2 s, only above 2.5 m/s; position with 3 s. Without a turn rate, use 0.3 s for the bearing.
+   - **Let GPS correct it slowly:** bearing with a time constant of 2 s, only above 2.5 m/s; position with 3 s. Without a turn rate, use 0.3 s for the bearing. After turning faster than 0.1 rad/s, start again at 0.3 s and grow back to 2 s, because the turn sensor alone left the bearing about 2 to 4° short after the real turn. `[drive]`
    - **When stopped** (under 0.3 m/s), hold position and bearing still.
    - **Ignore jumps:** a fix more than 3 m from the prediction, or a heading more than 20 degrees off, has to last 1 s before it counts. Then glide to it, or jump if it is over 30 m.
    - **For each rendered frame,** predict from the last packet to now, for at most 1.5 s, and blend out the small step each packet brings over 0.12 s, or 0.4 s if it is over 1 m. For the comma's fix, the age is the packet age from section 5.4.
@@ -614,11 +614,18 @@ On the five-lane part the lane says 3.5 m and GPS 4.5 m, so the gap there is 1 m
 | `hd_road_coverage` | Where lane detail exists |
 
 - **Find the lanes:** cut straight across the road at the car. Keep lines within 32° of its bearing, and count two lines under 1 m apart as one. A gap of 2.2 to 7 m over road surface is a lane. Measure one wider than 4.6 m from its inner line, because parking or a shoulder is on the outside.
+- **Shoulders:** a gap between a solid white line and the road's edge can be a turn lane or a shoulder. Count it if the comma's count for our direction agrees, leave it out if the count without it agrees, and with no count treat it as a lane only above 3.2 m. Counting the ramp's shoulder as a third lane made the lane source flip on the real map, and the car slid onto the dashed line. `[drive]`
+- **Keep it steady:** another number of lanes has to last 0.5 s, except in the 8 s after a corner. When the lines stop, or do not fit the lane, GPS is still off by about as much as when they last fitted: keep that shift for up to 10 s, then use the count.
 - **Find our side:** a row of lanes ends at a yellow line, an edge or an island. Our row never has yellow on its outer side. Take the closest such row, within 5 m. Where no line is yellow, as in most of Europe, a two-way road reads as one row, so use the comma's direction count to pick our part. The browser demo does not do that last step yet. `[untested]`
 - **Checked on Mapbox's sample tiles** from places in the US, Germany and Japan: typical lanes came out 3.2 to 3.8 m wide. `[source]` On made-up tiles along the real drive, openpilot's lane lines landed within 0.5 m of the drawn ones on straight road and the ramp, and up to 1 m off in the turn, and the car climbed a raised ramp. `[sim]` The real tiles for the drive have not been read yet. `[untested]`
-- **Heights:** raise the car, path and other cars to the road's height under the car, lean them along its slope, and lift the camera with them. Where roads cross, use the surface closest to the last height.
+- **Heights.** Raise the car, path, lane lines and other cars to the road, each at its own distance ahead, and lift the camera with the car. Ramps and highways run above other roads, so pick the surface with care:
+  - A curve's points (`elevation_idx`) start again at 0 in every tile. Join points only within one tile's piece. A road with `fixed_height` repeats it in every tile. Getting these two wrong dropped the car to the street under the highway, seen by the driver on the real map. In Mapbox's sample tiles, 378 curves crossed a tile border and most had one or the other. `[drive]` `[source]`
+  - Use a surface only inside its own tile. A surface with an ID but no heights yet is unknown, not at ground level.
+  - Follow the last 400 m driven, every 3 m, and keep each height that could be true with a cost: 5 per metre climbed or dropped beyond a 12% grade, 0.3 per metre driven with no road at that height. Choose the cheapest. Missing road costs nothing, and the height holds. Work it out again when tiles arrive late or playback jumps.
+  - Take lane lines and surfaces only within 2.5 m of that height, so a road above or below does not add lanes.
+  - `tools/heights.mjs` in the emulator passes 13 cases with made-up roads: tile borders, a ramp onto a highway over a street, missing road, late tiles, bridges overhead, drifting off the edge and jumps. `[sim]` The fix has not been seen on the real map yet. `[untested]`
 - **Lane lines:** fade openpilot's own white lines out where Mapbox already draws the lane, so there is one set. Keep the distance between the two sets in the HUD.
-- **On iOS** this is open. `querySourceFeatures` may not reach the sources inside the Standard style. If it does not, try adding the same tile source to the map with a hidden layer and query that. If neither works, show the lane detail and place the car from the count. Check in Milestone 2, and ask Mapbox whether reading these layers is allowed and stable. `[untested]`
+- **On iOS** this is open. `querySourceFeatures` may not reach the sources inside the Standard style. If it does not, try adding the same tile source to the map with a hidden layer and query that. If neither works, show the lane detail and place the car from the count. For heights, the SDK can lift shapes itself: layers have an elevation reference (`hd-road-markup`) that follows the road named by a feature's `3d_elevation_id`. That still needs the right ID, so it depends on the same reading. Without it, keep the overlay on the ground and use the painted road wherever lane detail shows a raised road, or the car ends up underneath. Check in Milestone 2, and ask Mapbox whether reading these layers is allowed and stable. `[untested]`
 
 **Satellite.** `mapbox://styles/mapbox/standard-satellite` also shows the real road width, and the app already offers it. It is a daytime photo with real cars in it, so keep it as an extra look, not the default. Hide its drawn roads with `showRoadsAndTransit: false`.
 
@@ -672,13 +679,15 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 
 **Camera and marker.** At the app's own zoom on a small (800 x 480) CarPlay screen, 75 m of path takes up about 10% of the screen height on the highway, and the location arrow and distance label cover most of it. `[sim]` In ADAS mode, move the camera in and replace the arrow with a small car model at the display pose. Apply the closeness as its own value: the user's zoom setting stops at +2.
 
-**Packet age.** The two clocks are unrelated, so estimate age on the phone. Keep the smallest `arrival - timestamp_ms` seen over the last 30 s, and use `age = (now - timestamp_ms) - smallest + base`. `base` is the best-case delay from camera to phone. Start at 80 ms: 55 ms from camera to `modelV2` `[drive]` plus a guess for the rest `[untested]`. Shift path and lane geometry back by `v_ego * age`, with age capped at 500 ms, and move cars by `v_rel * age`. The path, lanes and position are measured from the comma, but `d_rel` starts at the front bumper, so add 1.52 m (`RADAR_TO_CAMERA` in `radard.py`) before drawing a car. `[source]`
+**Packet age.** The two clocks are unrelated, so estimate age on the phone. Keep the smallest `arrival - timestamp_ms` seen over the last 30 s, and use `age = (now - timestamp_ms) - smallest + base`. `base` is the best-case delay from camera to phone. Start at 80 ms: 55 ms from camera to `modelV2` `[drive]` plus a guess for the rest `[untested]`. Move path, lane lines and cars into the car's frame at the time being drawn: with `dx = v_ego * age` (age capped at 500 ms) and `a = turn_rate * age`, a point `x` ahead and `y` to the left becomes `x - dx`, `y + a * (x - dx) + a * dx / 2`. Cars also move by `v_rel * age`. Use the same `a` that the display pose turned by. Do not work the rotation out from the path's slope: its points are 5 m apart, too coarse in a tight turn, and that error bent the drawn path about 8 m too far left at 40 m in the real turn. With this rule it is 1.3 m there, and 1.6 m just after the turn, down from 2.5 m. `[drive]` When smoothing from frame to frame, turn the old points by the change of bearing first. The path, lanes and position are measured from the comma, but `d_rel` starts at the front bumper, so add 1.52 m (`RADAR_TO_CAMERA` in `radard.py`) before drawing a car. `[source]`
 
 **Path.**
 
 - End it at `min(75 m, path_len_cm - v_ego * age)`. Fade it in between 2.5 and 5.5 m of length, so it disappears when stopped instead of running through the car ahead. `[drive]`
 - Start it just ahead of the car model's nose.
-- Colour, first match wins: amber when a blinker is on; cyan to green when `steering` is set; pale cyan when `engaged` but not `steering`; gray otherwise. `engaged` stayed on for the whole real drive while `latActive` was off for half of it: it is off at a standstill on cars that cannot steer when stopped. `[drive]` `[source]`
+- Colour, first match wins: amber when a blinker is on; cyan to green when `steering` is set; pale cyan when `engaged` but not `steering`, or when the driver steers (`map_way` bit 6); gray otherwise. `engaged` stayed on for the whole real drive while `latActive` was off for half of it: it is off at a standstill on cars that cannot steer when stopped. `[drive]` `[source]`
+
+- **It shows what openpilot plans, not where the car will go.** In the real turn the driver steered by hand from 2:25 to 2:30 (`steeringPressed`, state `overriding`), while openpilot still planned to go straight on at 2:26, 25 m away from where the car went at 40 m ahead. Never bend or clip the path to fit the road. Show "You steer" while bit 6 is set. `engaged` stays on during an override. `[drive]`
 
 **Lane lines.** Smooth each probability (alpha 0.12) before comparing it, then show and hide at the two thresholds above. A plain 0.5 cutoff on raw values switched the lines 212 times in the real three minutes; this switches them 26 times. `[drive]` If a line's offset at `x = 0` jumps by more than 1.4 m, the model has renumbered its lines, as it does halfway through a lane change: reset the smoothing and fade the line back in, rather than letting it slide across the lane. `[sim]`
 
@@ -723,7 +732,9 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
    - The HUD shows the lane count's source, and the car does not jump when it changes. On ten real roads, record what each Mapbox source and the comma say, and whether the SDK's count is per direction. The request limits hold, and no answer is written to disk.
    - The car, its lane lines and cars beside it sit on the painted road on a two-way street, a divided road, a one-way road, a ramp and through a street corner, with and without a lane count. The paint matches Mapbox's roads by day, at dusk and at night, and side streets still join it cleanly.
    - Once the Maps SDK allows lane detail: record on ten roads whether it is there and whether its lines can be read. Where they can, the car stays between the drawn lines, within 0.5 m of where openpilot sees them, on a two-way street, a widening road, a ramp and a bridge. Only one set of lane lines shows. Where they cannot, or there is no detail, the painted road takes over without a jump.
-   - `laneCut` tests cover: double yellow lines, a median, a one-way road, left-hand traffic, a road with only white lines, parking beside the outer lane, a bike lane, a junction with no lines, and two roads crossing at different heights.
+   - Heights pass the 13 cases above in Swift. On a real ramp, highway and underpass, the car stays on its own road for the whole drive, also after a jump in playback and on a slow connection.
+   - In a tight turn, the drawn path ends within 2 m of openpilot's plan at 40 m, and cars turn with it. "You steer" shows while the driver steers.
+   - `laneCut` tests cover: a shoulder, a turn lane beside a solid line, double yellow lines, a median, a one-way road, left-hand traffic, a road with only white lines, parking beside the outer lane, a bike lane, a junction with no lines, and two roads crossing at different heights.
    - Overlay, marker and camera move together at the screen's full frame rate, from the comma's position and from a 1 Hz phone fix. Switching between them does not jump unless they are over 30 m apart.
    - On a curve, the path stays on the drawn road. Cars sit at their real distance from the front bumper, not from the comma. With a route, the car sits in the lane the packet names, not on the centre line, on a two-way and a one-way road, and moves across in a lane change without jumping.
    - When stopped behind a car, no path is drawn through it. During the cut-in there is one marker per car and the label does not flicker.
@@ -773,6 +784,18 @@ Each has a default, so work can start without an answer.
 Settled: position is in the live stream, only paired phones can read it, lane counts come from Mapbox first and the comma second, Mapbox's own products may be used within their free amounts, and the overlay uses nothing it could not have live.
 
 ## 9. What Changed From the First Plan
+
+**From the first look at the real Mapbox map (revision 9)**
+
+| Change | Why |
+| :--- | :--- |
+| Path, lines and cars turned by the turn rate, not by the path's slope | The path swung about 8 m wide in the real turn |
+| Road heights read tile by tile, and the car follows its own road | It dropped under the highway |
+| Shoulders are not lanes, and the lane source holds steady | The source flipped on the ramp, and the car slid onto the dashed line |
+| A flag for the driver steering | The path shows openpilot's plan, which differed from the drive while the driver had taken over |
+| Bearing settles faster after a turn | It stayed 2 to 4° short |
+
+How soon Mapbox's lane lines arrive depends on how fast the map loads, so two plays of the same drive can differ by a second or two.
 
 **From trying Mapbox's lane detail (revision 8)**
 
