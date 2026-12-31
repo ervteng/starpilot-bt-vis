@@ -2,7 +2,7 @@
 
 Agent-ready implementation specification for streaming compact openpilot/StarPilot ADAS telemetry (planned path, lane lines, lead and nearby radar cars) over BLE from a comma device via a **ZeroG plugin**, and rendering 3D driving overlays on top of Mapbox in a fork of **StarPilot BT** (`starpilot-galaxy-ios`).
 
-This is revision 10. It adds the two car models and lights up the driver's own car when it brakes. Revision 9 fixed what the first look at the real Mapbox map showed: the path swung wide out of a turn, and the car dropped under a raised highway. The driver has since checked the highway fix on the real map. It uses Mapbox's own lane detail, a full-width road with lane lines, where the app's Mapbox version allows it, and lines the car up with those lanes. Until then, and where Mapbox has none, it paints the current road at its real width. The car's position is steadied with a short memory of past packets. The car's position is in the live stream, the stream is encrypted for paired phones, the car is placed in its lane using Mapbox's lane count first and the comma's second, and nothing on screen may depend on what the phone could not know at that moment. Section 9 lists what changed from the first plan and why.
+This is revision 11. It corrects a mistake: the Mapbox upgrade that lane detail needs was never blocked. It also changes how the painted road is drawn, after the first pictures from the iOS simulator (section 5.3). Revision 10 added the two car models and lit up the driver's own car when it brakes. Revision 9 fixed what the first look at the real Mapbox map showed: the path swung wide out of a turn, and the car dropped under a raised highway. The driver has since checked the highway fix on the real map. It uses Mapbox's own lane detail, a full-width road with lane lines and lines the car up with those lanes. Where Mapbox has none, it paints the current road at its real width. The car's position is steadied with a short memory of past packets. The car's position is in the live stream, the stream is encrypted for paired phones, the car is placed in its lane using Mapbox's lane count first and the comma's second, and nothing on screen may depend on what the phone could not know at that moment. Section 9 lists what changed from the first plan and why.
 
 ### How sure each claim is
 
@@ -16,7 +16,7 @@ Claims that matter carry one of these tags. Do not upgrade a tag without the evi
 | `[source]` | Read in the source code at the commits in section 1, or run against it. Not run on a device |
 | `[untested]` | A design choice or an estimate. Treat its number as a starting value |
 
-**Nothing here has been run on a comma, an iPhone, CarPlay or the Xcode simulator.** Rendering results come from a browser emulator with a stand-in map. The real Mapbox Standard style has been seen once, in a browser, and section 5.3 rests on that.
+**Nothing here has been run on a comma, an iPhone or in CarPlay.** The app with the painted road has run in the iOS 27 simulator from a log. Other rendering results come from a browser emulator with a stand-in map, and from the real Mapbox Standard style in a browser.
 
 ## 1. Repositories, Branches & Verified Constraints
 
@@ -604,7 +604,7 @@ On the five-lane part the lane says 3.5 m and GPS 4.5 m, so the gap there is 1 m
 
 - **Turn it on** with the `basemap` setting `showHdRoads: true`. It is off by default, starts at zoom 16, and is documented for the Maps SDK from 11.30.1 and GL JS from 3.30. The iOS SDK has it as a named option from 11.33. `colorHdRoads` sets its colour.
 - **Coverage** is 71 cities and major highways, with no public list. The streets of the test drive have it: three lanes our way at the light, a right turn allowed from the middle one, and two lanes on the ramp. That agrees with the comma's five lanes in total, its two on the ramp, and the lane the driver confirmed. `[viewer]`
-- **The upgrade is blocked for now.** The app pins `MapboxMaps` 11.16.0 and Navigation SDK 3.16.0. The Navigation SDK releases checked each pin one exact Maps version, and the newest one, 3.27.3, pins 11.27.3. So no published pair reaches 11.30 as of the end of December 2026. Ship the painted road first. Upgrade both together when a Navigation SDK release allows 11.30 or later. Do not force a newer Maps SDK under an older Navigation SDK, since both share native libraries.
+- **The upgrade is possible. Revisions 8 to 10 said it was blocked, and that was a mistake.** Mapbox dropped the "v" from its newer Navigation SDK tags, so a sorted list ended at `v3.27.3` and hid the rest. Navigation SDK 3.37.1 takes exactly Maps SDK 11.37.1, which has lane detail and still supports iOS 14 and up. `[source]` Upgrade both together, since they share native libraries. The app's branch `adas-lane-detail` does this. Not built in Xcode yet. `[untested]`
 - **What the upgrade may break,** from the changelogs: Maps SDK 11.32 reports a partly loaded offline region as a failure instead of a success, which affects the app's offline areas. Newer versions drop CocoaPods, which this app does not use. Test routes, offline areas and the CarPlay map before and after.
 - **Cost:** no separate price for lane detail was found. Check again before the upgrade.
 
@@ -629,7 +629,7 @@ On the five-lane part the lane says 3.5 m and GPS 4.5 m, so the gap there is 1 m
   - Take lane lines and surfaces only within 2.5 m of that height, so a road above or below does not add lanes.
   - `tools/heights.mjs` in the emulator passes 13 cases with made-up roads: tile borders, a ramp onto a highway over a street, missing road, late tiles, bridges overhead, drifting off the edge and jumps. `[sim]` The driver checked the fix on the real Mapbox map in a browser, and it works. `[drive]` On iOS it is `[untested]`.
 - **Lane lines:** fade openpilot's own white lines out where Mapbox already draws the lane, so there is one set. Keep the distance between the two sets in the HUD.
-- **On iOS** this is open. `querySourceFeatures` may not reach the sources inside the Standard style. If it does not, try adding the same tile source to the map with a hidden layer and query that. If neither works, show the lane detail and place the car from the count. For heights, the SDK can lift shapes itself: layers have an elevation reference (`hd-road-markup`) that follows the road named by a feature's `3d_elevation_id`. That still needs the right ID, so it depends on the same reading. Without it, keep the overlay on the ground and use the painted road wherever lane detail shows a raised road, or the car ends up underneath. Check in Milestone 2, and ask Mapbox whether reading these layers is allowed and stable. `[untested]`
+- **On iOS** this is open. The app's branch `adas-lane-detail` does the second of these. `querySourceFeatures` may not reach the sources inside the Standard style. If it does not, try adding the same tile source to the map with a hidden layer and query that. If neither works, show the lane detail and place the car from the count. For heights, the SDK can lift shapes itself: layers have an elevation reference (`hd-road-markup`) that follows the road named by a feature's `3d_elevation_id`. That still needs the right ID, so it depends on the same reading. Without it, keep the overlay on the ground and use the painted road wherever lane detail shows a raised road, or the car ends up underneath. Check in Milestone 2, and ask Mapbox whether reading these layers is allowed and stable. `[untested]`
 
 **Satellite.** `mapbox://styles/mapbox/standard-satellite` also shows the real road width, and the app already offers it. It is a daytime photo with real cars in it, so keep it as an extra look, not the default. Hide its drawn roads with `showRoadsAndTransit: false`.
 
@@ -643,11 +643,11 @@ Two fixes were tried on a stand-in map that draws roads as narrow:
 How to paint it (`ADASRoadSurface.swift`):
 
 - **Shape:** a `FillLayer` polygon in slot `.middle`, above Mapbox's roads and below 3D buildings and labels. The app already draws its route line in that slot. `[source]`
-- **Line:** the road line from Mapbox (sources 1 to 3 in section 5.2), carried 40 m straight back behind the car and cut where it turns a corner. Without one, the car's own last 60 m and the path ahead, moved over by the car's distance from the mapped line.
+- **Line:** the road line from Mapbox (sources 1 to 3 in section 5.2), carried straight back as far as the car itself came that way, and cut where it turns a corner. Without one, the car's own last 60 m and the path ahead, moved over by the car's distance from the mapped line.
 - **Width:** `total * lane_w`, plus 0.6 m each side. When at least two radar cars stand still beside the outer lane while we drive past, they are parked: widen that side by up to 3.7 m to hold them. The real drive has such a row early on. `[drive]`
-- **Ends:** taper to Mapbox's own width over the last 60 m, and fade out over the last 30 m ahead and 20 m behind. A blunt end looked like a slab on the real map. Ease a change of width over about a second.
-- **Never let the car leave it.** With no lane count, make it just wide enough to reach from the road line to the far side of the car's lane, 10 m each way at most. Also paint the car's own lane along its track and path, which covers street corners and the moment before the next road's line arrives.
-- **Lane marks:** thin and pale, at the lane boundaries the count gives, solid between the two directions once the split is known. Leave them out within 9 m of an intersection and wherever there is no count.
+- **Ends:** narrow to under 2 m over the last 18 m ahead and 15 m behind, so that the end lies hidden on Mapbox's own road. Do not fade: on a phone the see-through pieces showed as steps. Fade only where there is no mapped line at all. Ease a change of width over about a second, but start another road at its own width. In a tight bend keep the inner edge short of the bend's middle, or the shape folds over itself. `[drive]`
+- **Never let the car leave it.** With no lane count, reach from the road line to the far side of the car's lane, on that side only. Also paint the car's own lane along its track and path, which covers street corners and the moment before the next road's line arrives. Add the lanes beside it, up to three each way, that other cars going our way or waiting have used for 0.8 s or more in the last 5 s. That covers ramps and turn lanes the map does not have. On the logged drive it cut the cars drawn beside the paint from 9% to 2%. `[drive]`
+- **Lane marks:** thin and pale, at the lane boundaries the count gives, solid between the two directions once the split is known. Shift them so that they meet the edges of the lane openpilot sees, and leave out the ones that openpilot's own lines already show ahead of the car. Leave them out within 9 m of an intersection and wherever there is no count.
 - **After a corner,** keep the last two roads painted until they are behind the car.
 - **Colour:** set the style's `colorRoads`, `colorTrunks` and `colorMotorways` to the fill's colour, so the same light falls on both. Give the fill an emissive strength equal to `roadsBrightness`, because Mapbox's roads glow by that much at dusk and at night. Without it the paint was much darker than the roads around it on the real map. Worked out from the colours in that screenshot, not yet seen again. `[drive]` `[untested]`
 - It is fixed to the ground, so update the source only when the road, its width or the car's lane changes, not every frame.
@@ -774,7 +774,7 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 | :--- | :--- | :--- |
 | iOS may not notice the service that appears when the worker starts | Without it there is no stream; the System package must be rebuilt for each StarPilot release | Milestones 3 and 4 |
 | The lane may be wrong, or never found on cars without radar | The car would be drawn in the wrong lane, or between lanes | Milestone 4 |
-| No Navigation SDK release allows Maps SDK 11.30 yet | The app cannot show Mapbox's lane detail until one does | Check each Navigation SDK release |
+| The app moves up 21 minor versions of both Mapbox SDKs at once | Routes, offline areas or the CarPlay map may behave differently | Milestone 2, on the branch `adas-lane-detail` first |
 | Lane detail's layers are undocumented | A Mapbox update could change them, or its terms may not allow reading them | Milestone 2, and ask Mapbox |
 | Mapbox may rarely have a lane count, or count differently from what this plan assumes | The comma's count would do most of the work | Milestone 2 |
 | The MTU may be under 183 on some phones | No stream at all. Then drop to 4 tracks, which needs 163 | Milestone 3 |
@@ -828,7 +828,7 @@ How soon Mapbox's lane lines arrive depends on how fast the map loads, so two pl
 | Height from the map | Ramps and bridges are raised in lane detail, and the overlay would sit underneath |
 | openpilot's lane lines fade where Mapbox draws them | One set of lines is easier to read than two |
 | Painted road: same glow as Mapbox's, longer fade, and room for parked cars | On the real map it looked like a dark slab, and parked cars stood off its edge |
-| Upgrade of both Mapbox SDKs described, and held | No Navigation SDK release works with a Maps SDK that has lane detail |
+| Upgrade of both Mapbox SDKs, to 3.37.1 and 11.37.1 | Lane detail needs it. Holding it back was a mistake: the newer releases were there, under tags without a "v" |
 
 **From replaying the real drive and the simulated highway**
 
