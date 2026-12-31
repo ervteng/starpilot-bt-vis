@@ -2,7 +2,7 @@
 
 Agent-ready implementation specification for streaming compact openpilot/StarPilot ADAS telemetry (planned path, lane lines, lead and nearby radar cars) over BLE from a comma device via a **ZeroG plugin**, and rendering 3D driving overlays on top of Mapbox in a fork of **StarPilot BT** (`starpilot-galaxy-ios`).
 
-This is revision 6. It steadies the car's position with a short memory of past packets. The car's position is in the live stream, the stream is encrypted for paired phones, the car is placed in its lane using Mapbox's lane count first and the comma's second, and nothing on screen may depend on what the phone could not know at that moment. Section 9 lists what changed from the first plan and why.
+This is revision 7. It was tested on two more minutes of real driving, which broke the first lane rules, and it paints the current road at its real width, because Mapbox draws roads too narrow. The car's position is steadied with a short memory of past packets. The car's position is in the live stream, the stream is encrypted for paired phones, the car is placed in its lane using Mapbox's lane count first and the comma's second, and nothing on screen may depend on what the phone could not know at that moment. Section 9 lists what changed from the first plan and why.
 
 ### How sure each claim is
 
@@ -10,12 +10,12 @@ Claims that matter carry one of these tags. Do not upgrade a tag without the evi
 
 | Tag | Meaning |
 | :--- | :--- |
-| `[drive]` | Measured in one real 60-second `rlog` segment: 0 to 20 mph, nearly straight, 22 s of it stopped, one cut-in, no lane change, on one two-way street with parked cars |
+| `[drive]` | Measured in one real drive of three `rlog` segments in a row, 180 s: 0 to 27 mph, 88 s of it stopped, one cut-in, one right turn from a two-way street of four and then five lanes onto a one-way two-lane ramp, 22 s with no map match, no lane change. "The first minute" is the first segment, which earlier revisions were tuned on |
 | `[sim]` | Seen only in an invented highway drive (sweeping curve, lane change, cut-in, hard slow-down) played through the same encoder and a browser emulator |
 | `[source]` | Read in the source code at the commits in section 1, or run against it. Not run on a device |
 | `[untested]` | A design choice or an estimate. Treat its number as a starting value |
 
-**Nothing here has been run on a comma, an iPhone, CarPlay, the Xcode simulator or the real Mapbox Standard style.** All rendering results come from a browser emulator with a stand-in map.
+**Nothing here has been run on a comma, an iPhone, CarPlay or the Xcode simulator.** Rendering results come from a browser emulator with a stand-in map. The real Mapbox Standard style has been seen once, in a browser, and section 5.3 rests on that.
 
 ## 1. Repositories, Branches & Verified Constraints
 
@@ -73,7 +73,7 @@ A notification must fit in one ATT packet, so the negotiated MTU must be at leas
 | `72+10N` | `lane_c` | `i8` | Car's distance to the **right** of its lane's centre, in steps of 2 cm |
 | `73+10N .. 78+10N` | `ev_left[6]` | `6 * u8` | Evidence **against** having 0, 1 ... 5 lanes to the left, in steps of 0.05 (section 2.6) |
 | `79+10N .. 84+10N` | `ev_right[6]` | `6 * u8` | The same for lanes to the right |
-| `85+10N` | `lane_steps` | `u8` | Lanes crossed to the right since the worker started, minus those crossed to the left, modulo 256 |
+| `85+10N` | `lane_steps` | `u8` | Lanes crossed to the right since the worker started, minus those crossed to the left, plus 64 for each turn onto another road, modulo 256 |
 | `86+10N` | `map_lanes` | `u8` | Lanes on the road in the comma's map, both directions together on a two-way road. `0` = unknown |
 | `87+10N` | `map_way` | `u8` | Bits 0 to 3: lanes in our direction if the map says, else 0. Bit 4: one-way. Bit 5: left-hand traffic |
 | `88+10N .. 89+10N` | `yaw_cdegs` | `i16` | How fast the car turns to the right, in 0.01 degrees a second. `-32768` = unknown |
@@ -131,12 +131,12 @@ It decodes to: flags `0xF1` (engaged, lanes, steering, way offset, position), `s
 
 These live in the shared encoder so the worker and the `rlog` converter behave the same.
 
-- **Path.** Interpolate `-modelV2.position.y` at the eight distances. Past the model's last point, repeat the last value; `path_len_cm` tells the app where to stop. The model's path was shorter than 75 m in 91% of frames and shorter than 5 m in 13%, because it shrinks to almost nothing when the car stops. `[drive]`
+- **Path.** Interpolate `-modelV2.position.y` at the eight distances. Past the model's last point, repeat the last value; `path_len_cm` tells the app where to stop. The model's path was shorter than 75 m in 78% of frames and shorter than 5 m in 39%, because it shrinks to almost nothing when the car stops. `[drive]`
 - **Tracks, in this order, up to `max_tracks`:**
   1. `leadOne`, if `present`.
   2. `leadTwo`, if `present` **and** it is a different car. It is the same car when both have the same radar track ID (not -1), or when they are within 2.5 m in distance and 1.2 m sideways. It was the same car in 99% of frames. `[drive]`
   3. `radarTracks.points` with `0 <= dRel < 60` m and `|yRel| < 9` m, nearest first, skipping any that match a car already added by the same test.
-- **`max_tracks` defaults to 6.** After removing duplicates, 49% of frames held five or more cars. With four slots, the car that was about to cut in was left out of 22 of the 41 frames it appeared in just before and during the cut-in. With six it was never left out. `[drive]`
+- **`max_tracks` defaults to 6.** After removing duplicates, 83% of frames held five or more cars, and 32% six. With four slots, the car that was about to cut in was left out of 22 of the 41 frames it appeared in just before and during the cut-in. With six it was never left out. `[drive]`
 - **`way_off_cm`.** `mapdOut.distanceFromWayCenter` is an unsigned distance. `[source]` Set bit 6 only when `mapdOut` is valid and fresh, `tileLoaded` is true, `waySelectionType` is `current` and the distance is at most `estimatedRoadWidth / 2 + 3` m. On a two-way road, send it positive (right) for right-hand traffic and negative when `driverMonitoringState.isRHD` is true. On a one-way road, which includes most divided highways, the car can be on either side, so send the plain distance; `map_way` bit 4 tells the app to work out the side (section 5.2).
 - **Lane fields.** From `lane_evidence.py` (section 2.6) and `mapdOut.lanes`, `directionalLanes` and `oneWay`. They do not depend on `include_position`, because they help the phone's position too.
 - **Position.** Let StarPilot choose the fix: call `select_source(sm, now_ns)` from `openpilot.starpilot.gps.source`. It checks age and accuracy and follows the owner's GPS source setting. Set bit 7 only when it returns `"comma"` or `"car"`. When it returns `"phone"` or nothing, clear bit 7, because the app already has the phone's own fix. On the real drive it chose the comma's fix in all but the first 2 of 1,200 frames. `[source]` `[drive]`
@@ -264,36 +264,43 @@ Working out the lane needs two things that live in different places. The evidenc
 
 This keeps one place that decides, lets the count change source without learning the road again, and costs nothing when a packet is lost, because each packet carries the whole score. A phone that reconnected had the lane again in 0.5 s, 1.2 s at worst. `[drive]`
 
-**Inputs:** the model's four lane lines and two road edges at `x = 8` m, all `radarTracks` points, speed, and `driverMonitoringState.isRHD`. No `numpy`. For left-hand traffic, mirror the inputs, so "left" always means towards oncoming traffic.
+**Inputs:** the model's four lane lines and two road edges at `x = 8` m, all `radarTracks` points, speed, turn rate, and `driverMonitoringState.isRHD`. No `numpy`. For left-hand traffic, mirror the inputs, so "left" always means towards oncoming traffic.
 
 | Seen | Adds to | Per second |
 | :--- | :--- | :--- |
 | Traffic moving with us, 0.55 to 1.5 lanes to the left | "0 lanes on the left" | 2.5 |
-| The same on the right | "0 lanes on the right" | 0.8, because it can be a turn lane |
+| The same on the right | "0 lanes on the right" | 2 |
 | Oncoming traffic at `q` lanes to the left (over 0.6) | "`i` lanes on the left", for each `i > q - 0.6` | 6 |
-| Stationary cars 0.8 to 1.7 lanes to the right, while moving | "1 or more lanes on the right" | 1 |
+| Stationary cars 0.8 to 1.7 lanes to the right, while we do over 5 m/s. Slower than that, a queue at a light looks the same | "1 or more lanes on the right" | 1 |
 | A road edge closer than `i` lanes, when its `roadEdgeStds` is under 1.5 | "`i` lanes" on that side | up to 3 |
 
 - Count a radar track only when it is 0.5 s old, under 45 m ahead, and steady sideways, so a car turning off or changing lanes does not count.
 - Keep the lowest score of each list at 0 and cap the rest at 6. Fade scores over about 400 m driven, and never while stopped.
 - When the nearest lane lines jump by more than 0.6 of a lane, the car has crossed a line: move both lists by one lane and change `lane_steps`. A blinker alone changes nothing.
+- **A street corner starts again.** Turning tighter than a 45 m radius is a corner, not a bend. Add nothing while it lasts. After 35° of it, clear both lists and add 64 to `lane_steps`, once per corner, so the phone knows it is on another road. No lane change adds that much.
 - Lane width and the offset inside the lane come from the two nearest lane lines.
 
 **How it did, with the phone's half included**
 
-| | Real drive, comma's lane count `[drive]` | 31 simulated highways `[sim]` |
-| :--- | :--- | :--- |
-| First known | 9.3 s after the start | 6.4 to 8.0 s |
-| Known for | 84% of the minute | All of it after that |
-| Answer | Right-hand lane of two, never changed | Never wrong, and followed the lane change |
-| Car drawn | 4.7 m (15 ft) right of the mapped line, 6.9 m near the end where the map says five lanes | Typically 0.2 m from its true place, against 1.3 m by GPS alone |
+The rules tuned on the first minute were run unchanged on the next two, then fixed. The fixes are general, but they were made with these same segments, so only another drive can test them. The "right" lane is the best reading of the radar and lane lines, not something anyone confirmed.
 
-Starting it at 112 different moments of the real drive gave the same lane every time. The usual wait was 2.2 s and the longest 21.6 s.
+| Real drive, comma's lane count `[drive]` | Before | After |
+| :--- | :--- | :--- |
+| Street, four lanes (56 s) | Right-hand lane of two, known 83% of the time, never wrong | The same |
+| Street, five lanes (90 s) | **Wrong throughout:** right-hand lane of two, drawn 3.5 m (12 ft) too far right | Middle lane of three |
+| One-way ramp (first 9 s) | **Wrong for 6 s**, with the old street's lane, then drawn 5 m to the wrong side | Left lane of two, 3 s after the corner |
+| Rest of the ramp, no map match (22 s) | No lane, GPS only | The same |
+
+Three things went wrong. Cars queued at a light were taken for parked cars. An odd lane count was always rounded down, though the extra lane can be on our side. And the old street's lane was kept through the corner.
+
+In 30 simulated highways with the new rules the lane was first known after 6.4 to 8.0 s, was never wrong and followed the lane change. The car was typically 0.2 m from its true place, against 1.3 m by GPS alone. `[sim]`
+
+Started at 70 different moments of the real drive, it was usually right or silent. Started during the approach to the first light it took the wrong lane for up to 16 s, and started while stopped it says nothing until traffic moves. `[drive]`
 
 **Limits**
 
-- Nobody has confirmed the real lane. It was inferred from cars passing on the left and parked cars on the right, and the weights and thresholds here were chosen on that same minute. Treat them as starting values. `[untested]`
-- It needs cars with `radarTracks`. Without radar it never found the lane on the real drive, and an empty road gives it little to go on.
+- Nobody has confirmed the real lane, and the weights and thresholds were chosen on this one drive. Treat them as starting values. `[untested]`
+- It needs cars with `radarTracks`. Without radar it never found the lane on the street, and an empty road gives it little to go on.
 - The model's road edges alone do not work. On the real drive the left "edge" sat on the oncoming lanes. `[drive]`
 
 ## 3. Part 1: ZeroG Plugin (`modules/adas-ble-stream`)
@@ -462,7 +469,8 @@ Expose controls on the iPhone UI while the Xcode CarPlay Simulator renders the m
 | `GalaxyBluetooth/BluetoothTransport.swift` | Modify | See section 5.5. |
 | `GalaxyBluetooth/Navigation/ADASTelemetry.swift` | New | Open the `SPAE` envelope, decode `SPAD` v1, keep the latest frame, estimate packet age, match cars, smooth, and produce geometry in metres relative to the display pose. No UIKit or Mapbox imports, so it can be unit tested. |
 | `GalaxyBluetooth/Navigation/LaneChooser.swift` | New | Picks the lane from the evidence in the packet and a lane count (section 5.2). No UIKit or Mapbox imports. |
-| `GalaxyBluetooth/Navigation/MapboxLanes.swift` | New | Gets the lane count and road line from Mapbox (section 5.2). |
+| `GalaxyBluetooth/Navigation/MapboxLanes.swift` | New | Gets the lane count and road line from Mapbox, and keeps to the request limits (section 5.2). |
+| `GalaxyBluetooth/Navigation/ADASRoadSurface.swift` | New | Turns the road line, lane count and lane width into the painted road (section 5.3). No UIKit or Mapbox imports. |
 | `GalaxyBluetooth/Navigation/NavigationModel.swift` | Modify | `decodeMapboxRoutes` already reads each step's `intersections`. Also decode `lanes` there, and keep each intersection's place along the route. |
 | `GalaxyBluetooth/Navigation/ADASReplayPlayer.swift` | New (`#if DEBUG`) | Section 4.2. |
 | `GalaxyBluetooth/Navigation/MapboxDriveView.swift` | Modify | In `MapboxDriveMap`: free-drive mode, display pose, camera, and the overlay layers (sections 5.2 to 5.4). `driving` is `navigation.navigating` today, and it selects the 68° pitch and close zoom; without it the camera uses 48° and zoom 16.8. Add a separate `freeDrive` flag for the camera and keep `commaTrip` tied to `navigating`. |
@@ -480,14 +488,15 @@ Expose controls on the iPhone UI while the Xcode CarPlay Simulator renders the m
    - **When stopped** (under 0.3 m/s), hold position and bearing still.
    - **Ignore jumps:** a fix more than 3 m from the prediction, or a heading more than 20 degrees off, has to last 1 s before it counts. Then glide to it, or jump if it is over 30 m.
    - **For each rendered frame,** predict from the last packet to now, for at most 1.5 s, and blend out the small step each packet brings over 0.12 s, or 0.4 s if it is over 1 m. For the comma's fix, the age is the packet age from section 5.4.
+   - **In a turn,** the comma sits about 1.8 m ahead of the back axle, so it also moves sideways at the turn rate times 1.8 m. Add that to the position, and take `atan(turn rate * 1.8 / speed)` off the GPS bearing before using it. GPS bearing lags in a tight turn, so above 0.1 rad/s trust the turn rate alone. The 1.8 m is typical, not measured on this car. `[drive]` `[untested]`
    - A phone fix goes through the same filter, with its own speed and no turn rate.
    - Then pass the result through the existing `aligned()`.
 3. **Move into the lane.** `lane_off` is how far right of the mapped line the car should be, from the lane (below).
    - **With a road line from Mapbox** (the selected route, or the road ahead below) within 20 m: snap to it, then shift right by `lane_off`. If the lane is not known, use the sideways distance from the snapped point to the unsnapped one, low-passed over about 3 s.
-   - **Without one:** shift the steadied position by `lane_off` minus its own distance from the mapped line, which is `way_off` plus how far the filter sits to the right of the raw fix. Leaving out that second part would let GPS drift through. If the map match drops out, or a new lane count is not yet trusted, keep the last shift for up to 10 s. The real drive has such gaps, and dropping the shift there made the car slide sideways. `[drive]` With no lane, do not shift.
-   - **On a one-way road** `way_off` has no side. Follow both possibilities, and use the one whose GPS error stays smaller and steadier. Let a possibility change side only within 0.6 m of the line. When the two are too close to call, keep the last shift. This can still pick the wrong side: in 30 fresh simulated highways with GPS up to 3 m off, the car was over 1.2 m out for 6% of the time, and 3.2 m at worst against 2.8 m for GPS alone. A road line from Mapbox avoids the guess. `[sim]`
+   - **Without one:** shift the steadied position by `lane_off` minus its own distance from the mapped line, which is `way_off` plus how far the filter sits to the right of the raw fix. Leaving out that second part would let GPS drift through. If the map match drops out, or a new lane count is not yet trusted, keep the last shift for up to 10 s. The real drive has such gaps, and dropping the shift there made the car slide sideways. `[drive]` With no lane, do not shift. If the lane and GPS disagree by more than 4 m, the lane, the side or the map line is wrong: treat it as no data. Do not update the shift in a street corner, and drop it when `lane_steps` reports a new road. `[drive]`
+   - **On a one-way road** `way_off` has no side. Follow both possibilities, and use the one whose GPS error stays smaller and steadier. Let a possibility change side only within 0.6 m of the line. When the two are too close to call, keep the last shift. This can still pick the wrong side: in 30 simulated highways with GPS up to 3 m off, the car was over 1.2 m out for 6% of the time, and 2.6 m at worst against 2.7 m for GPS alone. A road line from Mapbox avoids the guess. `[sim]`
 
-   Clamp a lane offset to half the road's lanes times 3.7 m and any other to ±8 m. Average the shift over 0.7 s, ease it over 0.4 s, and never move it faster than 1.5 m/s, so a lane found late slides in rather than jumping.
+   Clamp a lane offset to half the road's lanes times 3.7 m and any other to ±8 m. Average the shift over 0.7 s, ease it over 0.4 s, and never move it faster than 1.5 m/s, or 0.7 m/s when the lane is lost, so the car slides rather than jumps.
 4. **Bearing.** Use the filter's bearing for the camera and the overlay. The app's 0.5 s smoothing is too slow for the overlay: at 67 mph on a 300 m radius curve it lags by about 3 degrees, which puts the far end of a 75 m path about 4 m off.
 
 Set the camera from this pose every frame in ADAS mode, and draw the marker and overlays from the same value. Leave the existing 1 Hz camera animation in place when overlays are off.
@@ -504,36 +513,51 @@ Set the camera from this pose every frame in ADAS mode, and draw the marker and 
 | A 15 m GPS jump lasting 0.6 s | Moved the car 13 m | Moved it 4 cm |
 | Three bad headings in a row | Turned the car 81° | Not visible |
 
-The time constants were chosen on these two drives. `[drive]` `[sim]` The real drive has no bends, so the lag in a real bend is `[untested]`. After a real, lasting GPS change the car takes a few seconds to settle, and after a 2 s gap in packets it was up to 4 m out for about 2 s.
+Those figures are for the first minute. The next two minutes confirmed them with nothing changed: 0.03° and 1 to 3 cm of wobble, and 2 cm of movement in 67 s stopped. They also gave the first real turn, 85° at 13 mph, where the filter ran up to 1.2 m wide of GPS. With the turn rules above that is 0.6 m. `[drive]`
+
+The time constants were chosen on these drives. `[drive]` `[sim]` A real bend at highway speed is still `[untested]`. After a real, lasting GPS change the car takes a few seconds to settle, and after a 2 s gap in packets it was up to 4 m out for about 2 s.
 
 **Lane count: Mapbox first, then the comma.** Try these in turn:
 
 | Source | What it gives | Cost | State |
 | :--- | :--- | :--- | :--- |
-| 1. Navigation SDK road graph: `electronicHorizon()`, then `roadMatching.roadGraph.edgeMetadata(edgeIdentifier:)?.laneCount` | "The number of parallel traffic lanes along the edge", and `directionality`. Optional, so it can be missing | The feature is a free public preview, but it runs only in an SDK trip session: 1,000 trips and 100 users a month are free, then $0.08 a trip | **Off by default**, because it can cost money. Needs `electronicHorizonConfig` in `CoreConfig` and a trip session, which the CarPlay map does not start today. `[source]` |
-| 2. The selected route's `intersections[].lanes` | One entry per lane in our direction, before some intersections | None. The app already makes this request with `steps=true` and discards `lanes` `[source]` | On |
-| 3. The road ahead, with no route: a Directions request from the car, with its heading, to a point ahead | The same `lanes`, plus the line Mapbox draws | One Directions request each. 100,000 a month are free, then $2 per 1,000 | On when the overlay is on and there is no route |
+| 1. The selected route's `intersections[].lanes` | One entry per lane in our direction, before some intersections, and the road's line | None. The app already makes this request with `steps=true` and discards `lanes` `[source]` | On |
+| 2. Navigation SDK road graph, with no route: `electronicHorizon()`, then `roadMatching.roadGraph.edgeMetadata(edgeIdentifier:)?.laneCount` and `edgeShape(edgeIdentifier:)` | "The number of parallel traffic lanes along the edge", `directionality`, and the line of the road. The count is optional, so it can be missing | One free-drive trip, billed again each hour | **On**, inside the free amount. The app already includes this SDK and uses it for routes on the phone. It needs `electronicHorizonConfig` in `CoreConfig` and a trip session, which the CarPlay map does not start today. `[source]` |
+| 3. The road ahead by Directions, only if source 2 gives no line | The same `lanes` as source 1, plus the line Mapbox draws | One Directions request each | On as the backup |
 | 4. The comma's `map_lanes` and `map_way` | OpenStreetMap's count for the whole road | None | Always there as the fallback |
 
-Prices are from Mapbox's pricing page in late December 2026.
+**What the app already uses from Mapbox `[source]`:** the Maps SDK with the Standard style and the `mapbox-traffic-v1` tiles, Directions with full GeoJSON geometry (`NavigationModel.swift`), the Navigation SDK for routes on the phone (`MapboxNavigator.swift`), and offline tile areas. The comma makes its own Directions requests. Sources 1 to 3 add no new Mapbox product. Map Matching would also give the road's line, but not lane counts, and is not needed.
 
-- **What each count means.** Sources 2 and 3 count lanes in the direction of travel, left to right. The SDK's edges are directed, so its count is probably per direction too, but Mapbox does not say. `[untested]` Check it in Milestone 2 on a two-way road with uneven lanes. For the comma: use the direction count if given, else all lanes on a one-way road, else half, rounded down.
+The browser demo uses only source 3, because the Navigation SDK does not run in a browser. So the demo shows that a line and lanes can come from Mapbox, not how well source 2 works.
+
+**Staying inside the free amounts.** Prices are from Mapbox's pricing page in late December 2026.
+
+| Product | Free each month | Use per hour of driving | Past the free amount |
+| :--- | :--- | :--- | :--- |
+| Navigation SDK trips | 1,000 trips and 100 users | 1 trip | $0.08 a trip, $0.30 a user |
+| Directions | 100,000 requests | Up to about 280, only if source 2 gives no line | $2 per 1,000 |
+| Maps SDK | 25,000 users | None extra | $4 per 1,000 users |
+
+- Count both on the phone. Stop at 300 Directions requests an hour or 20,000 a month, and at 500 trips a month, then use the comma's map until the month ends. Mapbox bills the token's account, so anything else using that token counts there too and is not seen by this limit.
+- **Do not store answers.** Mapbox's Product Terms (October 2026, section 2.10.1) bar caching or storing results from its navigation APIs. Keep only the answer in use, in memory. Never write one to disk or into a `.spadlog`. In replay, ask at the same moments as in a live drive, and not again when scrubbing back within one session.
+
+- **What each count means.** Sources 1 and 3 count lanes in the direction of travel, left to right. The SDK's edges are directed, so its count is probably per direction too, but Mapbox does not say. `[untested]` Check it in Milestone 2 on a two-way road with uneven lanes. For the comma: use the direction count if given, else all lanes on a one-way road, else half. An odd count can have its extra lane on either side, so try both splits and let the evidence choose. `[drive]`
 - **Whole road.** `lane_off` also needs the total. With a Mapbox count on a two-way road, use the comma's total if it is larger than the count, else twice the count.
-- **Where sources 2 and 3 apply.** Only from the previous intersection to the one that lists lanes, and at most the last 100 m. Elsewhere they say nothing, and the comma's count is used. Mapbox does not document how many intersections have them. `[untested]`
+- **Where sources 1 and 3 apply.** Only from the previous intersection to the one that lists lanes, and at most the last 100 m. Elsewhere they say nothing, and the comma's count is used. Mapbox does not document how many intersections have them. `[untested]`
 - **Asking about the road ahead.** Aim 20 s of driving ahead, 250 m at least. Ask again when under a third of the line is left, the heading has turned by more than 35°, or the car has been off the line for 5 s. Pass `bearings` for both ends. Reject an answer that starts more than 20 m or 45° away, or is more than 1.6 times the straight distance. On a curve the point ahead can miss the road; then there is simply no answer. `[untested]`
 - **What Mapbox does not offer.** Mapbox Streets tiles have a lane count only in Japan, and the Standard style exposes none. `[source]`
 
 **Picking the lane (`LaneChooser.swift`).** On each packet, with `n` lanes in our direction and `total` on the road:
 
-- Score lane `i`, counted from 0 at the left, as `ev_left[i] + ev_right[n - 1 - i]`. Lower is better. Turn scores into probabilities with `exp(-score)`.
-- Accept the first lane after 0.5 s above 93%. Switch only after 1.5 s above 93%. If `lane_steps` changes, move the lane by that much at once.
+- Score lane `i`, counted from 0 at the left, as `ev_left[i] + ev_right[n - 1 - i]`, for every possible `n`. Lower is better. Turn scores into probabilities with `exp(-score)`.
+- Accept the first lane after 0.5 s above 93%. Switch only after 1.5 s above 93%. If `lane_steps` changes by less than 32, move the lane by that much at once. A bigger change means another road: forget the lane, the count and the shift.
 - `lane_off = (total / 2 - n + i + 0.5) * lane_w + lane_c`. For left-hand traffic, negate the first part.
-- **Counts disagree:** Mapbox wins, unless the evidence argues against every lane in its count (best score over 3) while the comma's count fits (best score under 1). For example, Mapbox says one lane while a car drives beside you in another. This exception is a safety check on the owner's order, and the HUD shows when it applies.
-- **The source or count changes:** wait until the new count has lasted 1 s. If the number of lanes is the same, keep the lane. If it differs, hold the car where it is until the evidence settles on a lane in the new count, for up to 5 s, then fall back to GPS.
+- **Counts disagree:** Mapbox wins, unless the evidence argues against every lane in its count (best score over 3) while the comma's count fits (best score under 1). For example, Mapbox says one lane while a car drives beside you in another. This exception is a safety check on that order, and the HUD shows when it applies.
+- **The source or count changes:** wait until the new count has lasted 1 s. If the lane still exists in it and scores within 1 of the best, keep it. Otherwise hold the car where it is until the evidence settles on a lane in the new count, for up to 5 s, then fall back to GPS.
 - **A count drops out:** use the other source under the same rule. If neither has one, keep the last road for 3 s.
-- **Turn lanes** are part of the counts from sources 2 to 4. The rules above cover them: the evidence is against lanes on each side, so a new lane on the left does not move a car that is known to be rightmost.
+- **Turn lanes** are part of the counts from every source. The rules above cover them: the evidence is against lanes on each side, so a new lane on the left does not move a car that is known to be rightmost.
 
-In a browser test with made-up Mapbox answers on the real drive, the same count from Mapbox changed the source and not the car's place, wrong counts of one and three lanes were ruled out by radar, and the car never moved sideways faster than 1.5 m/s. The real Mapbox service has not been tried. `[drive]` `[untested]`
+In a browser test with made-up Mapbox answers on the real drive, the same count from Mapbox changed the source and not the car's place, wrong counts of one and three lanes were ruled out by radar, and the car never moved sideways faster than 1.5 m/s. The real service's lane counts have not been seen yet. `[drive]` `[untested]`
 
 **What the comma's position gains `[drive]`.** In the real log it arrived 9.8 times a second, with no gap over 0.2 s. It claimed 0.6 m accuracy and wandered less than 0.2 m while stopped. Predicting from each fix with wheel speed, and comparing with where the later fix landed:
 
@@ -547,7 +571,7 @@ So prediction does most of the work, and the comma's faster fix removes most of 
 
 These errors show that the fixes agree with each other, not that they are in the right place. The 0.6 m is the receiver's own claim, and StarPilot's GPS code warns that a receiver without assistance data can be tens of metres off while claiming far better. A comma without a u-blox receiver reports about once a second. The phone's real rate and accuracy have not been measured. `[source]` `[untested]`
 
-**How far to trust the offset.** Three methods agree that the car was right of the mapped line on the real drive, and disagree on how far: `[drive]`
+**How far to trust the offset.** Three methods agree that the car was right of the mapped line in the first minute, and disagree on how far: `[drive]`
 
 | Method | Distance to the right |
 | :--- | :--- |
@@ -555,13 +579,30 @@ These errors show that the fixes agree with each other, not that they are in the
 | GPS and the map | 3.0 m (10 ft), from 0 to 4.4 m |
 | Lane | 4.8 m (16 ft) |
 
-The lane is the default because it is the only one that lands in a lane. It is unconfirmed until Milestone 4.
-
-**The road Mapbox draws may be a different width.** The app cannot read it: the Standard style gives no road width and cannot be queried for roads. `[source]` So the shift is in real metres, and on a road drawn too narrow the car could sit at its edge. In Milestone 2, compare a few roads of known lane count at the ADAS zoom. If they differ, scale the lane offset by one factor per lane count. Mapbox's detailed roads, with real lane markings, need Maps SDK 11.30 or later and cover only some cities; the app is on 11.16.0. `[source]`
-
-**SDK free-drive trips are optional.** One trip session (`tripSession().startFreeDrive()`) gives both the road graph's lane count and `navigation().locationMatching`. Mapbox bills a new trip for each hour. Keep it behind a setting, off until the owner turns it on (section 8).
+On the five-lane part the lane says 3.5 m and GPS 4.5 m, so the gap there is 1 m the other way. The lane is the default because it is the only one that lands in a lane. It is unconfirmed until Milestone 4.
 
 ### 5.3 Layers
+
+**Paint the current road at its real width.** Confirmed on the real Mapbox Standard map in a browser: at this zoom it drew a four-lane street about 5 m wide, a third of its real 14.8 m, so a car in the right place sat beside the road. Not checked on iOS yet, but the style is the same. The style gives no road width and no setting for it. `[drive]` `[source]`
+
+Two fixes were tried on a stand-in map that draws roads as narrow:
+
+- **Squeezing the sideways offset** to fit the drawn road put the car on it, but the lane lines still ran off the edge and cars in the next lane sat on the far side. Rejected.
+- **Painting the road over Mapbox's** keeps the car, lanes and other cars in real metres. Chosen.
+
+How to paint it (`ADASRoadSurface.swift`):
+
+- **Shape:** a `FillLayer` polygon in slot `.middle`, above Mapbox's roads and below 3D buildings and labels. The app already draws its route line in that slot. `[source]`
+- **Line:** the road line from Mapbox (sources 1 to 3 in section 5.2), carried 40 m straight back behind the car and cut where it turns a corner. Without one, the car's own last 60 m and the path ahead, moved over by the car's distance from the mapped line.
+- **Width:** `total * lane_w`, plus 0.6 m each side. Taper to Mapbox's own width over the last 25 m. Ease a change of width over about a second.
+- **Never let the car leave it.** With no lane count, make it just wide enough to reach from the road line to the far side of the car's lane, 10 m each way at most. Also paint the car's own lane along its track and path, which covers street corners and the moment before the next road's line arrives.
+- **Lane marks:** thin and pale, at the lane boundaries the count gives, solid between the two directions once the split is known. Leave them out within 9 m of an intersection and wherever there is no count.
+- **After a corner,** keep the last two roads painted until they are behind the car.
+- **Colour:** set the style's `colorRoads`, `colorTrunks` and `colorMotorways` to the fill's colour, so the same light falls on both. `roadsBrightness` may still make Mapbox's roads differ at night. `[untested]`
+- It is fixed to the ground, so update the source only when the road, its width or the car's lane changes, not every frame.
+
+**Look.** The night preset looked flat and nearly black at this zoom. Default to `dusk` in the evening and at night in ADAS mode, with the user's own choice kept. `[untested]` Newer versions of the style add `show3dFacades` and building colours (Maps SDK 11.17), and detailed roads with real lane markings in some cities (11.30). Look at those again when the app upgrades from 11.16.0. `[source]`
+
 
 - **Ground shapes are polygons in metres.** Draw the path ribbon and lane lines as `FillLayer` polygons built from the smoothed points, not as `LineLayer`. Line widths are screen points by default, and the metre unit is still experimental in 11.16.0. `[source]`
 - **Sources:** `adas-path-source`, `adas-lanes-source`, `adas-leads-source`. Update them with `mapboxMap.updateGeoJSONSource(withId:geoJSON:)` through `MapReader`. Do not rebuild the SwiftUI map content every frame.
@@ -586,6 +627,7 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 | Lane-line reset jump | 1.4 m | | `[sim]` |
 | Car matching window | 3.2 m ahead, 1.3 m sideways | | `[drive]` |
 | Time to contact, amber / red | 5.5 s / 3.0 s | | `[sim]` |
+| Braking needed, amber / red | 0.8 / 2.0 m/s² | | `[drive]` `[sim]` |
 | Stale: warnings off / fade starts / gone | 500 / 750 / 1250 ms | | `[sim]` |
 
 **Camera and marker.** At the app's own zoom on a small (800 x 480) CarPlay screen, 75 m of path takes up about 10% of the screen height on the highway, and the location arrow and distance label cover most of it. `[sim]` In ADAS mode, move the camera in and replace the arrow with a small car model at the display pose. Apply the closeness as its own value: the user's zoom setting stops at +2.
@@ -596,9 +638,9 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 
 - End it at `min(75 m, path_len_cm - v_ego * age)`. Fade it in between 2.5 and 5.5 m of length, so it disappears when stopped instead of running through the car ahead. `[drive]`
 - Start it just ahead of the car model's nose.
-- Colour, first match wins: amber when a blinker is on; cyan to green when `steering` is set; pale cyan when `engaged` but not `steering`; gray otherwise. `engaged` stayed on for the whole real drive while `latActive` was off for 22 s: it is off at a standstill on cars that cannot steer when stopped. `[drive]` `[source]`
+- Colour, first match wins: amber when a blinker is on; cyan to green when `steering` is set; pale cyan when `engaged` but not `steering`; gray otherwise. `engaged` stayed on for the whole real drive while `latActive` was off for half of it: it is off at a standstill on cars that cannot steer when stopped. `[drive]` `[source]`
 
-**Lane lines.** Smooth each probability (alpha 0.12) before comparing it, then show and hide at the two thresholds above. A plain 0.5 cutoff on raw values switched the lines 43 times in the real minute; this switches them 9 times. `[drive]` If a line's offset at `x = 0` jumps by more than 1.4 m, the model has renumbered its lines, as it does halfway through a lane change: reset the smoothing and fade the line back in, rather than letting it slide across the lane. `[sim]`
+**Lane lines.** Smooth each probability (alpha 0.12) before comparing it, then show and hide at the two thresholds above. A plain 0.5 cutoff on raw values switched the lines 212 times in the real three minutes; this switches them 26 times. `[drive]` If a line's offset at `x = 0` jumps by more than 1.4 m, the model has renumbered its lines, as it does halfway through a lane change: reset the smoothing and fade the line back in, rather than letting it slide across the lane. `[sim]`
 
 **Cars: one marker per car.** Track IDs are hints, not identities. As a car merged on the real drive, the lead's ID changed six times in about half a second, partly because the camera saw it before the radar did. `[drive]`
 
@@ -608,7 +650,7 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 4. If a car ends up within 2.5 m and 1.2 m of one already matched in this frame, drop it.
 5. Ease between "nearby" and "lead" styling. Only the lead gets a distance label.
 
-**Warning tint, leads only.** Use time to contact, `d_rel / -v_rel`: red under 3.0 s, amber under 5.5 s, both only when closing faster than 1 m/s. The first plan's `v_rel < -2 m/s` rule was on for 4.8 s of the highway scene, and for 3.1 s of that the car was more than 5 s away. `[sim]` This is a visual cue and must never be described as a collision warning.
+**Warning tint, leads only.** Use time to contact, `d_rel / -v_rel`: red under 3.0 s, amber under 5.5 s, both only when closing faster than 1 m/s. Time alone is not enough: an ordinary stop at a light turned the lead red. `[drive]` So also work out the braking needed to stop closing 2 m short of the car, `v_rel² / (2 * (d_rel - 2))`. Red needs over 2 m/s². Amber needs over 0.8 m/s², or a gap under 0.8 s at more than 5 m/s. With that, nothing lit up in the real three minutes, which held no hard braking, and the hard slow-down on the simulated highway still did. The first plan's `v_rel < -2 m/s` rule was on for 4.8 s of the highway scene, and for 3.1 s of that the car was more than 5 s away. `[sim]` This is a visual cue and must never be described as a collision warning.
 
 **Stale data.** Drop warning tint at 500 ms. Hold the rest until 750 ms, then fade over 500 ms. Fade back in over 150 ms. With the first plan's fade starting at 500 ms, a 600 ms dropout made the overlay almost vanish and return. With these values the same dropout does not show, and it dims to 83% at worst with latency jitter added. `[sim]` The cost is that geometry can be on screen up to 1.25 s after the last packet.
 
@@ -629,16 +671,17 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 1. **Milestone 1: Encoder, envelope & `rlog` converter.** Implement `pack_spad.py`, `seal_spad.py` and `tools/rlog_to_spad.py`.
    - The golden `SPAD` packet in section 2.1 and the golden envelope in section 2.4 match byte for byte, and `len == 90 + 10 * N` for `N` = 0 to 6, never above 220.
    - Unit tests cover: the `modelV2` sign flip, duplicate `leadTwo`, track ID `-1`, a track ID that is a multiple of 255, nearest-first order with more than six cars, a stopped car (`path_len_cm` near 0), one-way roads and left-hand traffic for `way_off_cm`, position moved to the camera frame, bit 7 clear when `select_source` picks the phone or nothing, and stale inputs.
-   - Lane evidence tests cover: left-hand traffic giving the mirrored answer, a lane change each way, a turn-lane car on the right, and no radar (all scores near 0).
+   - Lane evidence tests cover: left-hand traffic giving the mirrored answer, a lane change each way, a turn-lane car on the right, a queue at a light on the right, a street corner clearing both lists and adding 64 once, a highway bend not doing so, and no radar (all scores near 0).
    - **Nothing looks ahead:** for each segment, converting the log cut short at several times gives exactly the same bytes up to the cut.
    - Envelope tests cover: any changed byte is rejected; another phone's key opens nothing; two phones open the same data packet; a restart gives a new `S` and `K`; no counter is used twice; adding or forgetting a phone starts a new session, but a last-used rewrite does not; a shared legacy key works; and with a missing, empty, unreadable or invalid pairing file **not one byte is sent**.
    - Three or four real `.spadlog` segments exported, including a highway curve and a lane change, and kept out of the repository.
 2. **Milestone 2: iOS free-drive map & simulator tuning.** Implement `ADASTelemetry.swift`, `ADASReplayPlayer.swift`, the display pose, the Drive Map row and the overlay layers.
    - The Swift code passes the same golden packets, and rejects short, wrong-version and `N > 6` packets, bare `SPAD` packets from Bluetooth, repeated or older counters, and retired sessions.
-   - `LaneChooser` tests cover: one lane each way, a one-way road, an uneven two-way road, Mapbox and the comma agreeing, disagreeing and dropping out mid-road, a count that radar rules out, a turn lane appearing, a count gap under and over 3 s, and no lane before the evidence supports one.
-   - **Nothing looks ahead:** playing a `.spadlog` cut short at time T gives exactly the same pose, lane, geometry, fades and filter memory up to T as the full file, for at least eight values of T, with and without late packets, lost packets and recorded Mapbox answers. The browser emulator passed this on both drives. Also check that the test fails when one line is changed to read the next packet.
-   - `PoseFilter` tests cover: a stop of 20 s, pulling away, a 15 m jump of 0.6 s, a lasting 8 m change, bad headings, a 2 s gap, no turn rate, and a gap in the map match. Bearing wobble stays under 0.1° and sideways wobble under 5 cm on the real segment.
-   - The HUD shows the lane count's source, and the car does not jump when it changes. On ten real roads, record what each Mapbox source and the comma say, and whether the SDK's count is per direction.
+   - `LaneChooser` tests cover: one lane each way, a one-way road, an uneven two-way road, an odd count split either way, a turn onto a road with the same count, Mapbox and the comma agreeing, disagreeing and dropping out mid-road, a count that radar rules out, a turn lane appearing, a count gap under and over 3 s, and no lane before the evidence supports one.
+   - **Nothing looks ahead:** playing a `.spadlog` cut short at time T gives exactly the same pose, lane, geometry, fades and filter memory up to T as the full file, for at least eight values of T, with and without late packets, lost packets and recorded Mapbox answers. The browser emulator passed this on both drives, painted road included, with 14 cuts in the real one. Also check that the test fails when one line is changed to read the next packet.
+   - `PoseFilter` tests cover: a stop of 20 s, pulling away, a 15 m jump of 0.6 s, a lasting 8 m change, bad headings, a 2 s gap, no turn rate, and a gap in the map match, and a tight right turn. Bearing wobble stays under 0.1° and sideways wobble under 5 cm on the real segment.
+   - The HUD shows the lane count's source, and the car does not jump when it changes. On ten real roads, record what each Mapbox source and the comma say, and whether the SDK's count is per direction. The request limits hold, and no answer is written to disk.
+   - The car, its lane lines and cars beside it sit on the painted road on a two-way street, a divided road, a one-way road, a ramp and through a street corner, with and without a lane count. The paint matches Mapbox's roads by day, at dusk and at night, and side streets still join it cleanly.
    - Overlay, marker and camera move together at the screen's full frame rate, from the comma's position and from a 1 Hz phone fix. Switching between them does not jump unless they are over 30 m apart.
    - On a curve, the path stays on the drawn road. Cars sit at their real distance from the front bumper, not from the comma. With a route, the car sits in the lane the packet names, not on the centre line, on a two-way and a one-way road, and moves across in a lane change without jumping.
    - When stopped behind a car, no path is drawn through it. During the cut-in there is one marker per car and the label does not flicker.
@@ -667,7 +710,8 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 | The lane may be wrong, or never found on cars without radar | The car would be drawn in the wrong lane, or between lanes | Milestone 4 |
 | Mapbox may rarely have a lane count, or count differently from what this plan assumes | The comma's count would do most of the work | Milestone 2 |
 | The MTU may be under 183 on some phones | No stream at all. Then drop to 4 tracks, which needs 163 | Milestone 3 |
-| Mapbox may draw the road wider or narrower than it is | A correct offset would still look wrong | Milestone 2 |
+| The painted road may not match Mapbox's in colour, or hide something at a junction | It would look like a patch | Milestone 2 |
+| Mapbox's Product Terms (section 1.2.2) appear to ask for a separate licence for apps meant for use in vehicles | It may apply to the app as well as this overlay | Ask Mapbox before sharing the app |
 | GeoJSON layers may trail the camera | Overlays would slide on the road; `CustomLayer` is more work | Start of Milestone 2 |
 | The comma's GPS may be confidently wrong, for example after a cold start | The whole overlay would sit off the road | Milestone 4 |
 | The worker may exceed 96 MiB or 10% CPU | ZeroG stops it | Start of Milestone 3 |
@@ -679,10 +723,10 @@ Smoothing alphas are per 1/60 s. Convert them for the real frame time with `1 - 
 Each has a default, so work can start without an answer.
 
 1. **What cyan means.** Default: openpilot is steering (`latActive`). Alternative: openpilot is engaged, even when stopped.
-2. **Mapbox SDK trips without a route.** Default: off. The road ahead comes from Directions requests, and the comma's map fills the gaps. Turning trips on adds the SDK's lane count and road matching. The first 1,000 trips a month are free, then $0.08 each.
+2. **What to do past Mapbox's free amounts.** Default: stop asking and use the comma's map until the month ends.
 3. **How to get onto a real CarPlay screen.** Work with the upstream author's build, or request entitlements from Apple. No default.
 
-Settled: position is in the live stream, only paired phones can read it, lane counts come from Mapbox first and the comma second, and the overlay uses nothing it could not have live.
+Settled: position is in the live stream, only paired phones can read it, lane counts come from Mapbox first and the comma second, Mapbox's own products may be used within their free amounts, and the overlay uses nothing it could not have live.
 
 ## 9. What Changed From the First Plan
 
@@ -702,6 +746,20 @@ Settled: position is in the live stream, only paired phones can read it, lane co
 | Time to contact replaces closing speed for the tint | It lit up for cars that were far away |
 
 `SPAD` packets grew by 23 bytes: 130 bytes with 4 tracks, 150 with 6. Every offset from the first plan is unchanged.
+
+**From two more minutes of real driving and the real Mapbox map (revision 7)**
+
+| Change | Why |
+| :--- | :--- |
+| Lane evidence: queues are not parked cars, odd counts are tried both ways, and a street corner starts again | The first rules had the wrong lane for a minute and a half on the five-lane street, and for 6 s on the ramp |
+| Lane and GPS may not differ by more than 4 m | The car was drawn 5 m to the wrong side on the ramp |
+| Turn rules in the position filter | It ran 1.2 m wide in the first real turn |
+| Warning colour also needs hard braking | A normal stop lit up red |
+| The current road painted at its real width | Mapbox draws it about a third as wide, so the car sat beside it |
+| The Navigation SDK's lane count on by default, with limits | It is free at this use, and the app already has the SDK |
+| No stored Mapbox answers | Mapbox's terms bar it |
+
+The packet did not change.
 
 **Design decisions (revisions 3 to 6)**
 
