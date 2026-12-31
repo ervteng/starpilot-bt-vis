@@ -15,7 +15,7 @@ MAX_TRACKS = 6
 MAX_LEN = HEAD.size + MAX_TRACKS * TRACK.size + TRAILER.size
 
 ENGAGED, LEFT_BLINKER, RIGHT_BLINKER, LANE_CHANGE, LANES_VALID, STEERING, WAY_VALID, POSITION_VALID = (1 << i for i in range(8))
-ONE_WAY, LEFT_HAND, DRIVER_STEERS = 16, 32, 64                       # in map_way, above the lane count
+ONE_WAY, LEFT_HAND, DRIVER_STEERS, BRAKE_LIGHTS = 16, 32, 64, 128    # in map_way, above the lane count
 NO_ID = 255                                                         # a camera-only lead has no radar track
 NO_YAW = -32768
 
@@ -23,6 +23,7 @@ SERVICES = ("modelV2", "radarState", "radarTracks", "carState", "carControl", "s
             "deviceMotion", "gpsLocationExternal", "gpsLocation", "starpilotCarState", "starpilotNavigation")
 
 STALE_NS = 300_000_000
+LAMP_STALE_NS = 200_000_000                                         # as StarPilot's own screen reads it
 GPS_AGE_NS = 90_000_000                                             # how old the comma's position is when published
 RADAR_RANGE, RADAR_SIDE = 60., 9.
 SAME_CAR = 2.5, 1.2                                                 # metres ahead, metres sideways
@@ -115,6 +116,12 @@ class FrameBuilder:
   def fresh(self, sm, name, now):
     return bool(sm.seen[name]) and now - sm.logMonoTime[name] <= STALE_NS
 
+  def brake_lights(self, sm, now):
+    """The car's own report of its lamps, and nothing else: not the pedal, brake pressure or what openpilot asked for.
+    StarPilot builds from before the field, and makes it can't read, leave the lights off."""
+    name = "starpilotCarState"
+    return bool(sm.seen[name] and sm.valid[name]) and now - sm.logMonoTime[name] <= LAMP_STALE_NS and getattr(sm[name], "brakeLights", False) is True
+
   def update(self, sm, now_ns, send=True):
     """A packet, or None when there is nothing new or nothing usable."""
     if not sm.updated["modelV2"] or not self.fresh(sm, "carState", now_ns):
@@ -144,7 +151,7 @@ class FrameBuilder:
     flags |= LEFT_BLINKER * bool(car.leftBlinker) | RIGHT_BLINKER * bool(car.rightBlinker)
     flags |= LANE_CHANGE * (str(model.meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing"))
 
-    way_off, map_lanes, map_way = 0., 0, LEFT_HAND * left_hand | DRIVER_STEERS * bool(car.steeringPressed)
+    way_off, map_lanes, map_way = 0., 0, LEFT_HAND * left_hand | DRIVER_STEERS * bool(car.steeringPressed) | BRAKE_LIGHTS * self.brake_lights(sm, now_ns)
     if fresh("mapdOut") and sm.valid["mapdOut"]:
       road = sm["mapdOut"]
       if road.tileLoaded and str(road.waySelectionType) == "current":

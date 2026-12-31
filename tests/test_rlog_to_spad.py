@@ -55,6 +55,17 @@ class Converter(unittest.TestCase):
     self.assertAlmostEqual(len(convert(events, hz=15)) / full, .75, delta=.02)
     self.assertAlmostEqual(len(convert(events, hz=10)) / full, .5, delta=.02)
 
+  def test_lamp_from_the_cars_messages(self):
+    ms, frame = 1_000_000, lambda byte, src=0, address=916: Obj(address=address, src=src, dat=bytes([0, byte, 0, 0]))
+    can = lambda at, *messages: ("can", Obj(logMonoTime=at * ms, valid=True, can=messages))
+    state = lambda at: ("starpilotCarState", Obj(logMonoTime=at * ms, valid=True, starpilotCarState=Obj(gps="kept")))
+    events = [state(0), can(10, frame(8)), state(20), can(30, frame(8 ^ 255)), state(40), can(50, frame(8), frame(0, src=1), frame(0, address=917)),
+              state(200), state(201), can(210, frame(255)), state(220)]
+    out = [event.starpilotCarState for name, event in tool.with_lamp(events, 916, 11) if name == "starpilotCarState"]
+    self.assertEqual([message.brakeLights for message in out], [False, True, False, True, False, True])
+    self.assertEqual({message.gps for message in out}, {"kept"})
+    self.assertEqual([name for name, _ in tool.with_lamp(events, 916, 11)], [name for name, _ in events])
+
   def test_file(self):
     packets = convert(drive(2))
     data, at, out = tool.spadlog(packets), 0, []

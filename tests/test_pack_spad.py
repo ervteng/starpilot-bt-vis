@@ -61,6 +61,36 @@ class Frame(unittest.TestCase):
     self.sm["modelV2"].meta.laneChangeState = "preLaneChange"
     self.assertFalse(build(self.sm).flags & spad.LANE_CHANGE)
 
+  def lit(self):
+    return bool(build(self.sm).map_way & spad.BRAKE_LIGHTS)
+
+  def test_brake_lights_come_from_the_cars_own_report(self):
+    sm = self.sm
+    before = build(sm)
+    self.assertFalse(before.map_way & 128)                          # an older StarPilot build has no such field
+    sm["starpilotCarState"].brakeLights = False
+    self.assertFalse(self.lit())
+    sm["starpilotCarState"].brakeLights = True
+    data = build(sm)
+    self.assertEqual(data.map_way, before.map_way | 128)            # nothing else in the byte moves
+    self.assertEqual((data.map_lanes, data.yaw, data.flags), (before.map_lanes, before.yaw, before.flags))
+    sm.logMonoTime["starpilotCarState"] = sm.now - 200 * MS
+    self.assertTrue(self.lit())
+    sm.logMonoTime["starpilotCarState"] -= 1
+    self.assertFalse(self.lit(), "over 200 ms old")
+    sm.logMonoTime["starpilotCarState"] = sm.now - 10 * MS
+    sm.valid["starpilotCarState"] = False
+    self.assertFalse(self.lit(), "not valid")
+    sm.valid["starpilotCarState"], sm.seen["starpilotCarState"] = True, False
+    self.assertFalse(self.lit(), "never came")
+
+  def test_the_pedal_is_not_the_brake_lights(self):
+    car = self.sm["carState"]
+    car.brakePressed, car.brake, car.brakeLights, car.aEgo = True, 1., True, -5.
+    self.assertFalse(self.lit())
+    self.sm["starpilotCarState"].brakeLights = 1                    # only a real yes counts
+    self.assertFalse(self.lit())
+
   def test_lanes_can_be_left_out(self):
     data = build(self.sm, include_lanes=False)
     self.assertFalse(data.flags & spad.LANES_VALID)

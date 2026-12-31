@@ -8,6 +8,8 @@ Needs: pip install pycapnp zstandard, and a checkout of StarPilot's testing bran
 
 It works strictly in log order: a packet uses only messages logged before it, through the same encoder as the worker.
 Its send time is when modelV2 was logged. --until SECONDS cuts the log short; the packets up to there must come out identical.
+Logs from StarPilot builds older than the brakeLights field don't hold the brake lights. --lamp ADDRESS:BIT reads them from the car's messages instead:
+StarPilot's opendbc/car/brake_lights.py lists the message for each make. 916:11 is TCS13.BrakeLight. It is read from the car's first bus, and a report over 150 ms old counts as off, as in StarPilot.
 File format: [dt_ms u16][len u16][SPAD v1 bytes], repeated, little-endian.
 """
 import argparse
@@ -78,6 +80,34 @@ def convert(events, services, builder, hz=MODEL_HZ, until=None):
       yield event.logMonoTime - start, packet
 
 
+class CarState:
+  """A logged starpilotCarState with the brake lights filled in. The message itself can't be changed."""
+
+  def __init__(self, message, lit):
+    self.message, self.brakeLights = message, lit
+
+  def __getattr__(self, name):
+    return getattr(self.message, name)
+
+
+class Lamped:
+  def __init__(self, event, lit):
+    self.logMonoTime, self.valid, self.starpilotCarState = event.logMonoTime, event.valid, CarState(event.starpilotCarState, lit)
+
+
+def with_lamp(events, address, bit, max_age=150_000_000):
+  """Fills starpilotCarState.brakeLights from the newest report logged before it."""
+  lit, at = False, None
+  for name, event in events:
+    if name == "can":
+      for message in event.can:
+        if message.src == 0 and message.address == address and len(message.dat) > bit // 8:
+          lit, at = bool(message.dat[bit // 8] >> (bit % 8) & 1), event.logMonoTime
+    elif name == "starpilotCarState":
+      event = Lamped(event, lit and at is not None and event.logMonoTime - at <= max_age)
+    yield name, event
+
+
 def spadlog(packets):
   out, last = [], 0
   for at, packet in packets:
@@ -139,12 +169,16 @@ def main():
   parser.add_argument("--hz", type=int, choices=(10, 15, 20), default=MODEL_HZ)
   parser.add_argument("--max-tracks", type=int, default=6)
   parser.add_argument("--until", type=float)
+  parser.add_argument("--lamp", metavar="ADDRESS:BIT", type=lambda text: tuple(int(part, 0) for part in text.split(":", 1)), help="for older logs, see above")
   args = parser.parse_args()
   for path in (args.out, args.gpx):
     if path is not None and path.resolve().is_relative_to(ROOT) and path.suffix not in (".spadlog", ".gpx"):
       parser.error("Use .spadlog and .gpx names inside this repository, so that git ignores them")
   builder = make_builder(args.starpilot.resolve(), max_tracks=args.max_tracks)
-  packets = list(convert(read_segments(args.segments, args.starpilot.resolve()), extension("pack_spad").SERVICES, builder, args.hz, args.until))
+  events = read_segments(args.segments, args.starpilot.resolve())
+  if args.lamp:
+    events = with_lamp(events, *args.lamp)
+  packets = list(convert(events, extension("pack_spad").SERVICES, builder, args.hz, args.until))
   if not packets:
     sys.exit("No usable modelV2 messages")
   args.out.write_bytes(spadlog(packets))

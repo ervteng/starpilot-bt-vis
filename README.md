@@ -36,7 +36,9 @@ STARPILOT=../StarPilot python3 zerog.py test adas-ble-stream
 python3 catalog.py                                          # after any change to the module: writes zerog.json
 ```
 
-`tools/rlog_to_spad.py` turns real logs into a file the app's replay player can play.
+`tools/rlog_to_spad.py` turns real logs into a file the app's replay player can play. For logs from older StarPilot builds, `--lamp` adds the brake lights. `--help` explains it.
+
+The car's own brake lights come only from `starpilotCarState.brakeLights`. Older StarPilot builds, and makes whose lamps StarPilot can't read, leave them off.
 
 Keep real drive logs, anything converted from them and Mapbox tokens out of this repository. They contain locations, device IDs or keys.
 

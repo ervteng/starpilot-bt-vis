@@ -1,7 +1,7 @@
 {
   "id": "adas-ble-stream",
   "name": "ADAS BLE Stream",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "ervteng",
   "categories": ["Utilities"],
   "experimental": true,
