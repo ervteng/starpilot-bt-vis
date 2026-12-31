@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace as Obj
 
+sys.dont_write_bytecode = True                                    # ZeroG refuses to pack a module that holds __pycache__
 ROOT = Path(__file__).resolve().parent.parent
 EXTENSION = ROOT / "modules" / "adas-ble-stream" / "files" / "extension"
 VECTORS = json.loads((Path(__file__).parent / "vectors.json").read_text())
