@@ -177,7 +177,8 @@ class FrameBuilder:
       return
     ahead = lambda line: -interp(8, list(line.x), list(line.y))
     self.lane = self.evidence.update(dt, car.vEgo, [ahead(l) for l in model.laneLines], list(model.laneLineProbs), [ahead(l) for l in model.roadEdges],
-                                     list(model.roadEdgeStds), [(p.trackId, p.dRel, p.yRel, p.vRel) for p in points], -1 if left_hand else 1, yaw)
+                                     list(model.roadEdgeStds), [(p.trackId, p.dRel, p.yRel, p.vRel) for p in points], -1 if left_hand else 1, yaw,
+                                     int(car.rightBlinker) - int(car.leftBlinker))
 
   def position(self, sm, now_ns, eof, v_ego):
     """The comma's or the car's own fix, moved to the moment of the camera frame. The phone's fix is left to the phone."""

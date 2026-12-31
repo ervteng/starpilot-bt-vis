@@ -5,7 +5,7 @@
     {
       "id": "adas-ble-stream",
       "name": "ADAS BLE Stream",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": "ervteng",
       "experimental": true,
       "description": "Streams the planned path, lanes, nearby vehicles and position to your paired phones over encrypted BLE for CarPlay map overlays.",
@@ -92,12 +92,12 @@
         {
           "path": "extension/lane_evidence.py",
           "size": 5057,
-          "sha256": "e7bf7d3deba71dfc109b3f98162b082730a9eb288c3c44ba1da4b45eb51f8dbf"
+          "sha256": "a44b9beb08dd846bee5d62af6a645da634a5e8ef0983f07d24496011277348e5"
         },
         {
           "path": "extension/pack_spad.py",
           "size": 10752,
-          "sha256": "3783f23e3aa6474b2fd3d2fb9638b656ce6117bc51f0f3703fe6cff44a696eea"
+          "sha256": "1c16e88472c801af4e4af675acb9d6e3f73e25414221b99b4d45c70222f79440"
         },
         {
           "path": "extension/seal_spad.py",

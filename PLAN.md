@@ -281,7 +281,7 @@ This keeps one place that decides, lets the count change source without learning
 
 - Count a radar track only when it is 0.5 s old, under 45 m ahead, and steady sideways, so a car turning off or changing lanes does not count.
 - Keep the lowest score of each list at 0 and cap the rest at 6. Fade scores over about 400 m driven, and never while stopped.
-- When the nearest lane lines jump by more than 0.6 of a lane, the car has crossed a line: move both lists by one lane and change `lane_steps`. A blinker alone changes nothing.
+- When the nearest lane lines jump by more than 0.6 of a lane, the car has crossed a line: move both lists by one lane and change `lane_steps`. The model can lose the lines halfway through a lane change, and then the jump is smaller. Against the blinker, more than 0.3 of a lane is enough. A blinker alone changes nothing.
 - **A street corner starts again.** Turning tighter than a 45 m radius is a corner, not a bend. Add nothing while it lasts. After 35° of it, clear both lists and add 64 to `lane_steps`, once per corner, so the phone knows it is on another road. No lane change adds that much.
 - Lane width and the offset inside the lane come from the two nearest lane lines.
 

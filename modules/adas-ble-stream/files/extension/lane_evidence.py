@@ -17,16 +17,20 @@ class LaneEvidence:
     self.width, self.centre, self.seen = 3.4, None, False
     self.steps = 0
     self.turn, self.calm, self.told = 0., 0., False
+    self.way, self.way_for = 0, 0.
 
-  def update(self, dt, v, lines, probs, edges, stds, tracks, side=1, yaw=None):
+  def update(self, dt, v, lines, probs, edges, stds, tracks, side=1, yaw=None, blinker=0):
     """lines, edges: metres to the left at 8 m ahead, left to right. tracks: (id, dRel, yRel, vRel). side: 1 right-hand traffic, -1 left-hand.
-    yaw: radians a second to the right, or None.
+    yaw: radians a second to the right, or None. blinker: -1 left, 1 right, 0 neither or both.
     Returns (lane width or 0, car right of the lane's centre, scores by lanes to the left, scores by lanes to the right, lanes crossed to the right).
     In left-hand traffic all but the centre is mirrored, so "left" always means towards oncoming traffic."""
     if side < 0:
       lines, edges = [-y for y in reversed(lines)], [-y for y in reversed(edges)]
       probs, stds = list(reversed(probs)), list(reversed(stds))
       tracks = [(key, d, -y, r) for key, d, y, r in tracks]
+      blinker = -blinker
+    self.way_for = 2. if blinker else max(0., self.way_for - dt)    # a lane change ends a little after the blinker
+    self.way = blinker or (self.way if self.way_for > 0 else 0)
     if self.corner(dt, v, yaw):
       return self.result(side)
     self.nearest_lines(dt, lines, probs)
@@ -62,7 +66,11 @@ class LaneEvidence:
       return
     self.width += (lines[1] - lines[2] - self.width) * min(1., dt)
     centre = (lines[1] + lines[2]) / 2
-    if self.centre is not None and abs(centre - self.centre) > .6 * self.width:     # the model renumbered its lines: a lane was crossed
+    # The model renumbered its lines: a lane was crossed. It can lose the lines halfway, and then the jump is smaller. But it still goes against the blinker,
+    # from one side of the old lane to the other side of the new one.
+    jump = 0. if self.centre is None else (centre - self.centre) / self.width
+    if abs(jump) > (.3 if jump * self.way < 0 else .6):
+      self.way = 0
       if centre > self.centre:
         self.left[:], self.right[:] = self.left[1:] + [-3.], [-3.] + self.right[:-1]
         self.steps -= 1

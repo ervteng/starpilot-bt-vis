@@ -69,6 +69,29 @@ class Evidence(unittest.TestCase):
     self.assertEqual(steps, 0)
     self.assertEqual(best(left), 1)
 
+  def test_lines_lost_halfway_through_a_lane_change(self):
+    for way in (-1, 1):
+      for blinker, expected in ((way, way), (0, 0)):                # without the blinker it could be a swerve
+        evidence, w = module.LaneEvidence(), 4.
+        def drive(right, prob, seconds, on=blinker):
+          lines = [k * w + right for k in (1.5, .5, -.5, -1.5)]
+          for _ in range(round(seconds / DT)):
+            out = evidence.update(DT, 20., lines, [prob] * 4, [30., -30.], [9., 9.], [], 1, 0., on)
+          return out
+        drive(way * .15 * w, .9, 3)
+        drive(way * .15 * w, .05, 2)
+        out = drive(-way * .27 * w, .9, 1)
+        self.assertEqual(out[4], expected)
+        self.assertEqual(drive(0., .9, 5, 0)[4], expected)          # and no second one on the way to the middle
+
+  def test_blinker_alone_is_no_lane_change(self):
+    road = Road()
+    road.run(3)
+    for off in (.1, -.1, .15, 0.):
+      road.side_step = off
+      road.run(1)
+    self.assertEqual(road.evidence.steps, 0)
+
   def test_turn_lane_on_the_right(self):
     _, _, _, right, _ = Road().run(3, v=12., tracks=[(5, 15, -1, 11)])
     self.assertLess(right[0], -3)
