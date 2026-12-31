@@ -5,6 +5,7 @@ rlog*
 qlog*
 *.zst
 *.bz2
+!/tools/rlog_to_spad.py
 .env
 # ZeroG's own tools, fetched by tools/get_zerog.sh
 /zerog.py
