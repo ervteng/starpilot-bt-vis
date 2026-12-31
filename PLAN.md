@@ -282,7 +282,7 @@ This keeps one place that decides, lets the count change source without learning
 
 **How it did, with the phone's half included**
 
-The rules tuned on the first minute were run unchanged on the next two, then fixed. The fixes are general, but they were made with these same segments, so only another drive can test them. The "right" lane is the best reading of the radar and lane lines, not something anyone confirmed.
+The rules tuned on the first minute were run unchanged on the next two, then fixed. The fixes are general, but they were made with these same segments, so only another drive can test them. The driver confirmed the middle lane of three at the light, at the end of the five-lane part. The other lanes are the best reading of the radar and lane lines.
 
 | Real drive, comma's lane count `[drive]` | Before | After |
 | :--- | :--- | :--- |
@@ -299,7 +299,7 @@ Started at 70 different moments of the real drive, it was usually right or silen
 
 **Limits**
 
-- Nobody has confirmed the real lane, and the weights and thresholds were chosen on this one drive. Treat them as starting values. `[untested]`
+- Only one lane has been confirmed, and the weights and thresholds were chosen on this one drive. Treat them as starting values. `[untested]`
 - It needs cars with `radarTracks`. Without radar it never found the lane on the street, and an empty road gives it little to go on.
 - The model's road edges alone do not work. On the real drive the left "edge" sat on the oncoming lanes. `[drive]`
 
@@ -579,7 +579,7 @@ These errors show that the fixes agree with each other, not that they are in the
 | GPS and the map | 3.0 m (10 ft), from 0 to 4.4 m |
 | Lane | 4.8 m (16 ft) |
 
-On the five-lane part the lane says 3.5 m and GPS 4.5 m, so the gap there is 1 m the other way. The lane is the default because it is the only one that lands in a lane. It is unconfirmed until Milestone 4.
+On the five-lane part the lane says 3.5 m and GPS 4.5 m, so the gap there is 1 m the other way. The lane is the default because it is the only one that lands in a lane. The driver confirmed it at one place, the light on the five-lane part. The rest waits for Milestone 4.
 
 ### 5.3 Layers
 
