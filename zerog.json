@@ -1,0 +1,125 @@
+{
+  "format": 14,
+  "name": "StarPilot overlays",
+  "modules": [
+    {
+      "id": "adas-ble-stream",
+      "name": "ADAS BLE Stream",
+      "version": "0.1.0",
+      "author": "ervteng",
+      "experimental": true,
+      "description": "Streams the planned path, lanes, nearby vehicles and position to your paired phones over encrypted BLE for CarPlay map overlays.",
+      "notes": "Settings are in Galaxy → ZeroG → Installed → Settings. Restart while parked after changing one. Reads this comma's phone pairing keys, only to encrypt the stream.",
+      "settings": [
+        {
+          "id": "enable_adas_ble",
+          "type": "toggle",
+          "label": "Enable ADAS BLE Stream",
+          "default": true
+        },
+        {
+          "id": "stream_hz",
+          "type": "select",
+          "label": "Stream Rate",
+          "choices": [
+            "10",
+            "15",
+            "20"
+          ],
+          "default": "15"
+        },
+        {
+          "id": "max_tracks",
+          "type": "slider",
+          "label": "Max Lead/Radar Tracks",
+          "min": 1,
+          "max": 6,
+          "step": 1,
+          "default": 6
+        },
+        {
+          "id": "include_lanes",
+          "type": "toggle",
+          "label": "Include Lane Lines",
+          "default": true
+        },
+        {
+          "id": "include_position",
+          "type": "toggle",
+          "label": "Include GPS Position",
+          "default": true
+        },
+        {
+          "id": "parked_test",
+          "type": "toggle",
+          "label": "Parked Test Pattern (invented road)",
+          "default": false
+        }
+      ],
+      "port": {
+        "platforms": [],
+        "dashcam": false,
+        "firmware": {},
+        "extension": {
+          "version": 1,
+          "access": [
+            "python",
+            "vehicle",
+            "models",
+            "location",
+            "hardware"
+          ],
+          "workers": {
+            "adas_ble": {
+              "mode": "driving",
+              "intervalMs": 50,
+              "when": "enable_adas_ble"
+            },
+            "adas_ble_test": {
+              "mode": "parked",
+              "intervalMs": 66,
+              "when": "parked_test"
+            }
+          }
+        }
+      },
+      "files": [
+        {
+          "path": "extension/ble_gatt.py",
+          "size": 8337,
+          "sha256": "075b83050faec9c5004dee6a0f3c0134e2c77b3b11028bb65435f7442f976572"
+        },
+        {
+          "path": "extension/lane_evidence.py",
+          "size": 5057,
+          "sha256": "e7bf7d3deba71dfc109b3f98162b082730a9eb288c3c44ba1da4b45eb51f8dbf"
+        },
+        {
+          "path": "extension/pack_spad.py",
+          "size": 10170,
+          "sha256": "04e629efa193194ed424a048d31e65494c34e6d7d8643c9a973588327f866fbf"
+        },
+        {
+          "path": "extension/seal_spad.py",
+          "size": 3676,
+          "sha256": "14ac294b69a9f510ae5edb7ca8ac02142230d5b2cd0bdab41af0e77db3a9bb23"
+        },
+        {
+          "path": "extension/worker_adas_ble.py",
+          "size": 2352,
+          "sha256": "ba4cc4942e8dfdcfb1c3b187872d24440292c260f803f9b1c18d2dc10445ead7"
+        },
+        {
+          "path": "extension/worker_adas_ble_test.py",
+          "size": 1353,
+          "sha256": "fb8a36982ced4862a75824796eca0c4b0ac873e27c87753431689800a413fdc0"
+        }
+      ]
+    }
+  ],
+  "categories": {
+    "adas-ble-stream": [
+      "Utilities"
+    ]
+  }
+}

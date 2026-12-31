@@ -1,0 +1,34 @@
+{
+  "id": "adas-ble-stream",
+  "name": "ADAS BLE Stream",
+  "version": "0.1.0",
+  "author": "ervteng",
+  "categories": ["Utilities"],
+  "experimental": true,
+  "description": "Streams the planned path, lanes, nearby vehicles and position to your paired phones over encrypted BLE for CarPlay map overlays.",
+  "notes": "Settings are in Galaxy → ZeroG → Installed → Settings. Restart while parked after changing one. Reads this comma's phone pairing keys, only to encrypt the stream.",
+  "settings": [
+    { "id": "enable_adas_ble", "type": "toggle", "label": "Enable ADAS BLE Stream", "default": true },
+    { "id": "stream_hz", "type": "select", "label": "Stream Rate", "choices": ["10", "15", "20"], "default": "15" },
+    { "id": "max_tracks", "type": "slider", "label": "Max Lead/Radar Tracks", "min": 1, "max": 6, "step": 1, "default": 6 },
+    { "id": "include_lanes", "type": "toggle", "label": "Include Lane Lines", "default": true },
+    { "id": "include_position", "type": "toggle", "label": "Include GPS Position", "default": true },
+    { "id": "parked_test", "type": "toggle", "label": "Parked Test Pattern (invented road)", "default": false }
+  ],
+  "extension": {
+    "version": 1,
+    "access": ["python", "vehicle", "models", "location", "hardware"],
+    "workers": {
+      "adas_ble": {
+        "mode": "driving",
+        "intervalMs": 50,
+        "when": "enable_adas_ble"
+      },
+      "adas_ble_test": {
+        "mode": "parked",
+        "intervalMs": 66,
+        "when": "parked_test"
+      }
+    }
+  }
+}
