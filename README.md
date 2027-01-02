@@ -1,10 +1,12 @@
 # starpilot-bt-vis: StarPilot CarPlay overlays
 
-A ZeroG plugin for StarPilot. It streams the planned path, lane lines, nearby cars, position and lane evidence from a comma to its paired phones over encrypted Bluetooth. The StarPilot BT iPhone app draws them on its Mapbox map in CarPlay.
+Two ZeroG packages for StarPilot: **ADAS BLE Stream**, described first, and [**Stinger AEB Light**](#stinger-aeb-light), a small separate package for the 2022-23 Kia Stinger. Install either one without the other.
+
+ADAS BLE Stream streams the planned path, lane lines, nearby cars, position and lane evidence from a comma to its paired phones over encrypted Bluetooth. The StarPilot BT iPhone app draws them on its Mapbox map in CarPlay.
 
 [PLAN.md](PLAN.md) is the full specification, for the plugin and for the app.
 
-**It only reads and broadcasts.** It publishes no message on the comma, sends nothing to the car and changes no setting. The overlay is a display, not a safety system.
+**ADAS BLE Stream only reads and broadcasts.** It publishes no message on the comma, sends nothing to the car and changes no setting. The overlay is a display, not a safety system.
 
 ## What has been tested
 
@@ -43,5 +45,19 @@ The car's own brake lights come only from `starpilotCarState.brakeLights`. Older
 `tools/invented_drive.py` writes a one-minute drive on an invented road, for tests and pictures that show nothing real. The app's simulator tools play either file to the app as Bluetooth packets.
 
 Keep real drive logs, anything converted from them and Mapbox tokens out of this repository. They contain locations, device IDs or keys.
+
+## Stinger AEB Light
+
+Hides the "AEB disabled" dash light on the 2022-23 Kia Stinger (`KIA_STINGER_2022`) while openpilot controls speed.
+
+**Factory emergency braking stays off.** Openpilot longitudinal turns off the factory radar, so factory AEB does not work while it is on, with or without this package. It only hides the light that says so.
+
+StarPilot sends the messages FCA11 and FCA12 in the radar's place. The package changes `FCA_Status` and `FCA_USM` in them from 1 to 2 and corrects FCA11's checksum. It changes nothing else, no other car and no Panda safety code.
+
+- **Needs:** StarPilot `testing` with ZeroG runtime hooks. The `stable` branch didn't have them on January 2, 2027.
+- **Install:** the same steps as above, with **Stinger AEB Light**. Park, and restart afterwards.
+- **If it is off, fails, or ZeroG is in Safe Mode:** StarPilot sends its usual messages, so the light should come back.
+- **StarPilot updates:** nothing is pinned to a StarPilot version. An update stops with a message if the functions it hooks are gone.
+- **Tested:** on a computer, against StarPilot `testing` at `04fa823`. This package has never run on a comma or in a car.
 
 Credits: [THIRD_PARTY.md](THIRD_PARTY.md).

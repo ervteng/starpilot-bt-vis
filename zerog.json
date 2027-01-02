@@ -1,118 +1,33 @@
 {
-  "format": 14,
+  "format": 8,
   "name": "StarPilot overlays",
   "modules": [
     {
-      "id": "adas-ble-stream",
-      "name": "ADAS BLE Stream",
-      "version": "0.2.1",
+      "id": "stinger-aeb-light",
+      "name": "Stinger AEB Light",
+      "version": "1.0.0",
       "author": "ervteng",
       "experimental": true,
-      "description": "Streams the planned path, lanes, nearby vehicles and position to your paired phones over encrypted BLE for CarPlay map overlays.",
-      "notes": "Settings are in Galaxy → ZeroG → Installed → Settings. Restart while parked after changing one. Reads this comma's phone pairing keys, only to encrypt the stream.",
-      "settings": [
-        {
-          "id": "enable_adas_ble",
-          "type": "toggle",
-          "label": "Enable ADAS BLE Stream",
-          "default": true
-        },
-        {
-          "id": "stream_hz",
-          "type": "select",
-          "label": "Stream Rate",
-          "choices": [
-            "10",
-            "15",
-            "20"
-          ],
-          "default": "15"
-        },
-        {
-          "id": "max_tracks",
-          "type": "slider",
-          "label": "Max Lead/Radar Tracks",
-          "min": 1,
-          "max": 6,
-          "step": 1,
-          "default": 6
-        },
-        {
-          "id": "include_lanes",
-          "type": "toggle",
-          "label": "Include Lane Lines",
-          "default": true
-        },
-        {
-          "id": "include_position",
-          "type": "toggle",
-          "label": "Include GPS Position",
-          "default": true
-        },
-        {
-          "id": "parked_test",
-          "type": "toggle",
-          "label": "Parked Test Pattern (invented road)",
-          "default": false
-        }
+      "vehicles": [
+        "KIA_STINGER_2022"
       ],
+      "description": "Hides the AEB-disabled dash light on the 2022-23 Kia Stinger with openpilot longitudinal. Factory AEB is still off. This only hides the light that says so.",
+      "notes": "Openpilot longitudinal turns off the factory radar, so factory emergency braking does not work while it is on. This package does not bring it back. It only hides the warning. It changes two display values and a checksum, and no safety code. Restart while parked after installing. If the package is off, fails or ZeroG is in Safe Mode, StarPilot sends its usual values and the light should come back.",
       "port": {
+        "hooks": 1,
+        "targets": {
+          "opendbc.car.hyundai.hyundaican:create_acc_commands": "acc_commands",
+          "opendbc.car.hyundai.hyundaican:create_acc_opt": "acc_opt"
+        },
         "platforms": [],
         "dashcam": false,
-        "firmware": {},
-        "extension": {
-          "version": 1,
-          "access": [
-            "python",
-            "vehicle",
-            "models",
-            "location",
-            "hardware"
-          ],
-          "workers": {
-            "adas_ble": {
-              "mode": "driving",
-              "intervalMs": 50,
-              "when": "enable_adas_ble"
-            },
-            "adas_ble_test": {
-              "mode": "parked",
-              "intervalMs": 66,
-              "when": "parked_test"
-            }
-          }
-        }
+        "firmware": {}
       },
       "files": [
         {
-          "path": "extension/ble_gatt.py",
-          "size": 8337,
-          "sha256": "075b83050faec9c5004dee6a0f3c0134e2c77b3b11028bb65435f7442f976572"
-        },
-        {
-          "path": "extension/lane_evidence.py",
-          "size": 5598,
-          "sha256": "a44b9beb08dd846bee5d62af6a645da634a5e8ef0983f07d24496011277348e5"
-        },
-        {
-          "path": "extension/pack_spad.py",
-          "size": 10835,
-          "sha256": "1c16e88472c801af4e4af675acb9d6e3f73e25414221b99b4d45c70222f79440"
-        },
-        {
-          "path": "extension/seal_spad.py",
-          "size": 3676,
-          "sha256": "14ac294b69a9f510ae5edb7ca8ac02142230d5b2cd0bdab41af0e77db3a9bb23"
-        },
-        {
-          "path": "extension/worker_adas_ble.py",
-          "size": 2352,
-          "sha256": "ba4cc4942e8dfdcfb1c3b187872d24440292c260f803f9b1c18d2dc10445ead7"
-        },
-        {
-          "path": "extension/worker_adas_ble_test.py",
-          "size": 1353,
-          "sha256": "fb8a36982ced4862a75824796eca0c4b0ac873e27c87753431689800a413fdc0"
+          "path": "hooks.py",
+          "size": 1774,
+          "sha256": "3793b348a0f1d52af3a06b80dc37dcb5eb25587a0ad45be2a0c4d57b5cce4514"
         }
       ]
     }
@@ -120,6 +35,130 @@
   "categories": {
     "adas-ble-stream": [
       "Utilities"
+    ],
+    "stinger-aeb-light": [
+      "Vehicle Specific"
     ]
-  }
+  },
+  "editions": [
+    {
+      "format": 14,
+      "modules": [
+        {
+          "id": "adas-ble-stream",
+          "name": "ADAS BLE Stream",
+          "version": "0.2.1",
+          "author": "ervteng",
+          "experimental": true,
+          "description": "Streams the planned path, lanes, nearby vehicles and position to your paired phones over encrypted BLE for CarPlay map overlays.",
+          "notes": "Settings are in Galaxy → ZeroG → Installed → Settings. Restart while parked after changing one. Reads this comma's phone pairing keys, only to encrypt the stream.",
+          "settings": [
+            {
+              "id": "enable_adas_ble",
+              "type": "toggle",
+              "label": "Enable ADAS BLE Stream",
+              "default": true
+            },
+            {
+              "id": "stream_hz",
+              "type": "select",
+              "label": "Stream Rate",
+              "choices": [
+                "10",
+                "15",
+                "20"
+              ],
+              "default": "15"
+            },
+            {
+              "id": "max_tracks",
+              "type": "slider",
+              "label": "Max Lead/Radar Tracks",
+              "min": 1,
+              "max": 6,
+              "step": 1,
+              "default": 6
+            },
+            {
+              "id": "include_lanes",
+              "type": "toggle",
+              "label": "Include Lane Lines",
+              "default": true
+            },
+            {
+              "id": "include_position",
+              "type": "toggle",
+              "label": "Include GPS Position",
+              "default": true
+            },
+            {
+              "id": "parked_test",
+              "type": "toggle",
+              "label": "Parked Test Pattern (invented road)",
+              "default": false
+            }
+          ],
+          "port": {
+            "platforms": [],
+            "dashcam": false,
+            "firmware": {},
+            "extension": {
+              "version": 1,
+              "access": [
+                "python",
+                "vehicle",
+                "models",
+                "location",
+                "hardware"
+              ],
+              "workers": {
+                "adas_ble": {
+                  "mode": "driving",
+                  "intervalMs": 50,
+                  "when": "enable_adas_ble"
+                },
+                "adas_ble_test": {
+                  "mode": "parked",
+                  "intervalMs": 66,
+                  "when": "parked_test"
+                }
+              }
+            }
+          },
+          "files": [
+            {
+              "path": "extension/ble_gatt.py",
+              "size": 8337,
+              "sha256": "075b83050faec9c5004dee6a0f3c0134e2c77b3b11028bb65435f7442f976572"
+            },
+            {
+              "path": "extension/lane_evidence.py",
+              "size": 5598,
+              "sha256": "a44b9beb08dd846bee5d62af6a645da634a5e8ef0983f07d24496011277348e5"
+            },
+            {
+              "path": "extension/pack_spad.py",
+              "size": 10835,
+              "sha256": "1c16e88472c801af4e4af675acb9d6e3f73e25414221b99b4d45c70222f79440"
+            },
+            {
+              "path": "extension/seal_spad.py",
+              "size": 3676,
+              "sha256": "14ac294b69a9f510ae5edb7ca8ac02142230d5b2cd0bdab41af0e77db3a9bb23"
+            },
+            {
+              "path": "extension/worker_adas_ble.py",
+              "size": 2352,
+              "sha256": "ba4cc4942e8dfdcfb1c3b187872d24440292c260f803f9b1c18d2dc10445ead7"
+            },
+            {
+              "path": "extension/worker_adas_ble_test.py",
+              "size": 1353,
+              "sha256": "fb8a36982ced4862a75824796eca0c4b0ac873e27c87753431689800a413fdc0"
+            }
+          ]
+        }
+      ]
+    }
+  ]
 }

@@ -1,0 +1,15 @@
+{
+  "id": "stinger-aeb-light",
+  "name": "Stinger AEB Light",
+  "version": "1.0.0",
+  "author": "ervteng",
+  "categories": ["Vehicle Specific"],
+  "experimental": true,
+  "vehicles": ["KIA_STINGER_2022"],
+  "description": "Hides the AEB-disabled dash light on the 2022-23 Kia Stinger with openpilot longitudinal. Factory AEB is still off. This only hides the light that says so.",
+  "notes": "Openpilot longitudinal turns off the factory radar, so factory emergency braking does not work while it is on. This package does not bring it back. It only hides the warning. It changes two display values and a checksum, and no safety code. Restart while parked after installing. If the package is off, fails or ZeroG is in Safe Mode, StarPilot sends its usual values and the light should come back.",
+  "hooks": {
+    "opendbc.car.hyundai.hyundaican:create_acc_commands": "acc_commands",
+    "opendbc.car.hyundai.hyundaican:create_acc_opt": "acc_opt"
+  }
+}
